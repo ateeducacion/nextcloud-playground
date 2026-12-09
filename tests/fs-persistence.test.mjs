@@ -6,6 +6,7 @@ import {
   dropLegacyOpcacheJournals,
   flushPendingOps,
   operationTouchesPathPrefix,
+  SQLITE_TEMP_FILE_RE,
 } from "../src/runtime/fs-persistence.js";
 
 // The cross-session OPcache store was retired (restored bytecode never passed
@@ -203,4 +204,114 @@ test("flushPendingOps restores selected operations when persistence write fails"
     pendingOps.map((op) => op.path),
     ["/www/nextcloud/data/a.txt", "/persist/mutable/session/sess_1"],
   );
+});
+
+test("operationTouchesPathPrefix anchors exact dirs, siblings and rename targets", () => {
+  const touches = (operation, prefix) =>
+    operationTouchesPathPrefix(operation, prefix);
+
+  assert.equal(
+    touches(
+      { operation: "WRITE", path: "/www/nextcloud/data" },
+      "/www/nextcloud/data",
+    ),
+    true,
+    "the directory itself matches",
+  );
+  assert.equal(
+    touches(
+      { operation: "WRITE", path: "/www/nextcloud/data/a" },
+      "/www/nextcloud/data/",
+    ),
+    true,
+    "a trailing slash on the prefix is normalised",
+  );
+  assert.equal(
+    touches(
+      { operation: "WRITE", path: "/www/nextcloud/data-old/a" },
+      "/www/nextcloud/data",
+    ),
+    false,
+    "a sibling with a similar prefix must not match",
+  );
+  assert.equal(
+    touches(
+      { operation: "WRITE", path: "/www/nextcloud/database/a" },
+      "/www/nextcloud/data",
+    ),
+    false,
+  );
+  assert.equal(
+    touches(
+      { operation: "WRITE", path: "/tmp/a", toPath: "/www/nextcloud/data/a" },
+      "/www/nextcloud/data",
+    ),
+    false,
+    "toPath only counts for RENAME operations",
+  );
+  assert.equal(touches(null, "/www/nextcloud/data"), false);
+  assert.equal(touches({ operation: "WRITE", path: "/any" }, ""), true);
+});
+
+test("SQLITE_TEMP_FILE_RE only matches the exact sidecar suffix", () => {
+  assert.equal(SQLITE_TEMP_FILE_RE.test("/d/x.sqlite-wal.bak"), false);
+  assert.equal(SQLITE_TEMP_FILE_RE.test("/d/x.sqlite-journal.tmp"), false);
+  assert.equal(SQLITE_TEMP_FILE_RE.test("/d/x.sqlite"), false);
+});
+
+test("flushPendingOps accepts exactly maxBytes and rejects one byte more", async () => {
+  for (const [size, expected] of [
+    [4, true],
+    [5, false],
+  ]) {
+    const pendingOps = [{ operation: "WRITE", path: "/a", nodeType: "file" }];
+    const result = await flushPendingOps({
+      rawPhp: {
+        readFileAsBuffer: () => new Uint8Array(size),
+      },
+      pendingOps,
+      loadPersistedOps: async () => [],
+      replacePersistedOps: async () => {},
+      maxBytes: 4,
+      getFileSize: () => size,
+    });
+    assert.equal(result.ok, expected, `size ${size}`);
+    assert.equal(result.estimatedBytes, size);
+    if (!expected) {
+      assert.equal(result.reason, "size-limit");
+      assert.equal(pendingOps.length, 1);
+    }
+  }
+});
+
+test("flushPendingOps does not estimate non-WRITE operations", async () => {
+  let sized = 0;
+  const result = await flushPendingOps({
+    rawPhp: { readFileAsBuffer: () => new Uint8Array(0) },
+    pendingOps: [{ operation: "DELETE", path: "/a", nodeType: "file" }],
+    loadPersistedOps: async () => [],
+    replacePersistedOps: async () => {},
+    maxBytes: 0,
+    getFileSize: () => {
+      sized += 1;
+      return 10;
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.estimatedBytes, 0);
+  assert.equal(sized, 0);
+});
+
+test("flushPendingOps only estimates sizes when a finite budget is set", async () => {
+  const result = await flushPendingOps({
+    rawPhp: {
+      readFileAsBuffer: () => new Uint8Array([1, 2]),
+    },
+    pendingOps: [{ operation: "WRITE", path: "/a", nodeType: "file" }],
+    loadPersistedOps: async () => [],
+    replacePersistedOps: async () => {},
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.estimatedBytes, 0);
+  assert.equal(result.hydratedBytes, 2);
 });
