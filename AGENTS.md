@@ -34,6 +34,7 @@ when changing archive layout or extraction.
 | Build supported releases | `make bundle-all` |
 | Serve existing assets | `make serve` (port 8085) |
 | Build and serve | `make up` |
+| Mutation tests (slow, incremental) | `make test-mutation` |
 
 Building needs Node >= 22.15 for native zstd, npm, and the tools listed in
 [development](docs/development.md). Nextcloud release tarballs already contain
@@ -76,6 +77,18 @@ Generated output is under `assets/nextcloud/`, `assets/manifests/`, and `dist/`.
 Use [feasibility notes](docs/feasibility-spike.md) for historical patch rationale
 and [known issues](docs/KNOWN-ISSUES.md) for limitations. The Node/NODEFS spike does
 not establish browser memory behavior; verify current MEMFS extraction instead.
+
+## Mutation testing
+
+- `make test-mutation` / `npm run test:mutation` run StrykerJS with the TAP
+  runner over `tests/*.test.mjs`; configuration and scope live in
+  `stryker.config.json`, reports in `reports/mutation/`, and the decision record
+  in [mutation testing](docs/mutation-testing.md).
+- The command generates `src/generated/build-version.js` first because the tests
+  import it; Stryker copies it into the sandbox but does not mutate it.
+- Mutation testing is opt-in and not part of CI. Never add a score threshold,
+  blanket exclusions or tests written only to kill cosmetic mutants. Triage
+  survivors per module and prefer strengthening existing tests.
 
 ## Shared runtime constraints
 

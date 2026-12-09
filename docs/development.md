@@ -212,12 +212,20 @@ and the `wasm-browser-runtime` skill.
 ## Testing
 
 ```bash
-make test       # node --test tests/*.test.mjs (pure helpers, blueprint, prepend)
-make test-e2e   # Playwright browser suite (shell, runtime, blueprint)
-make lint       # Biome — must pass clean
+make test          # node --test tests/*.test.mjs (pure helpers, blueprint, prepend)
+make coverage      # unit tests with lcov + text summary
+make test-mutation # StrykerJS mutation testing (slow, incremental, not CI)
+make test-e2e      # Playwright browser suite (shell, runtime, blueprint)
+make lint          # Biome — must pass clean
 ```
 
 See the `unit-testing` and `e2e-playwright` agent skills for conventions.
+Mutation testing is documented in [mutation-testing.md](mutation-testing.md): it
+mutates the shared helpers, blueprint engine, persistence/recovery runtime and
+the Service Worker/PHP worker entry points, writes reports to
+`reports/mutation/`, keeps incremental state in
+`reports/mutation/stryker-incremental.json`, and has no score threshold. Run it
+by hand after changing those modules; it is deliberately not part of CI.
 
 ## OPcache (`?opcache=0`)
 
