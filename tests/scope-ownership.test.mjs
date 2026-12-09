@@ -72,7 +72,11 @@ describe("scope ownership without navigator", () => {
         /Web Locks/,
       );
     } finally {
-      Object.defineProperty(globalThis, "navigator", original);
+      if (original) {
+        Object.defineProperty(globalThis, "navigator", original);
+      } else {
+        delete globalThis.navigator;
+      }
     }
   });
 });
