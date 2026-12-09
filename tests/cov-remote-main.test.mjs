@@ -638,6 +638,41 @@ test("remote host fails boot when the PHP worker never signals readiness", async
     remote.status(),
     /^Timed out while waiting for php-worker readiness for php82\./u,
   );
+  // The timeout says whether the worker script ever arrived, so the Sentry
+  // event can tell a slow download from a worker that loaded and hung.
+  const [error] = remote.messages("error");
+  assert.equal(error.message.diagnostics.workerScript, "not downloaded");
+  assert.equal(error.message.diagnostics.visibility, "visible");
+});
+
+test("remote host fails boot once when the PHP worker script fails to load", async () => {
+  const timers = [];
+  const remote = await bootRemote({
+    readyMessages: [],
+    beforeImport: ({ window }) => {
+      window.setTimeout = (callback) => timers.push(callback);
+      window.clearTimeout = (id) => {
+        timers[id - 1] = null;
+      };
+    },
+  });
+  await until(() => remote.workers[0]?.messages.length, "worker");
+  remote.workers[0].dispatch("error");
+  for (const callback of timers) callback?.();
+  await until(() => remote.messages("error")[0], "error");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // One failure, one report: the readiness timeout must not fire on top of
+  // the load error (it used to open a second Sentry issue).
+  assert.equal(remote.messages("error").length, 1);
+  assert.equal(
+    remote.messages("error")[0].message.summary,
+    "php-worker failed before signalling readiness.",
+  );
+  assert.equal(
+    remote.status(),
+    "php-worker failed before signalling readiness.",
+  );
 });
 
 test("remote host fails boot when the Service Worker API disappears before control", async () => {
