@@ -526,7 +526,11 @@ function bindShellChannel() {
         captureMessage(
           message.detail,
           hint?.level || "error",
-          runtimeErrorExtra({ source: hint?.source, path: message.path }),
+          runtimeErrorExtra({
+            source: hint?.source,
+            path: message.path,
+            diagnostics: message.diagnostics,
+          }),
         );
         if (hint?.source === "service-worker-unsupported") {
           showBlockingError(message.summary || message.detail);
