@@ -240,3 +240,254 @@ describe("generated PHP scripts", () => {
     assert.match(script, /if \('' !== ''\)/);
   });
 });
+
+describe("step field helpers trim aliases", () => {
+  it("trims every accepted alias instead of passing whitespace to occ", () => {
+    assert.equal(stepAppId({ appId: "  text  ", app: "other" }), "text");
+    assert.equal(stepAppId({ app: "  text  " }), "text");
+    assert.equal(stepGroupId({ group: "  staff  " }), "staff");
+    assert.equal(stepGroupId({ gid: " staff " }), "staff");
+    assert.equal(stepUsername({ username: " alice ", uid: "bob" }), "alice");
+    assert.equal(stepUsername({ uid: " bob ", owner: "carol" }), "bob");
+  });
+});
+
+describe("resolveShareType numeric handling", () => {
+  it("accepts only integer numbers and rejects everything else", () => {
+    assert.equal(resolveShareType(0), 0);
+    assert.equal(resolveShareType(3), 3);
+    assert.equal(resolveShareType(4), 4);
+    assert.throws(() => resolveShareType(1.5), /Unknown shareType: 1.5/u);
+    assert.throws(
+      () => resolveShareType(Number.NaN),
+      /Unknown shareType: NaN/u,
+    );
+    assert.throws(() => resolveShareType("nope"), /Unknown shareType: nope/u);
+    assert.equal(resolveShareType("16"), 16);
+    assert.throws(() => resolveShareType("16x"), /Unknown shareType: 16x/u);
+  });
+});
+
+describe("resolveSharePermissions numeric handling", () => {
+  it("handles zero, numeric strings and non-integer rejection", () => {
+    assert.equal(resolveSharePermissions(0, 3), 0);
+    assert.equal(resolveSharePermissions(["1", "16"], 0), 17);
+    assert.throws(
+      () => resolveSharePermissions(1.5, 3),
+      /Unknown permissions: 1\.5/u,
+    );
+    assert.equal(resolveSharePermissions(undefined, 0), 31);
+  });
+});
+
+describe("resolveSharePath anchoring and owner fallbacks", () => {
+  it("trims the owner fallback and strips every leading slash", () => {
+    assert.deepEqual(resolveSharePath("/x/y", "  bob  "), {
+      owner: "bob",
+      userPath: "x/y",
+    });
+    assert.deepEqual(resolveSharePath("/x/y", "   "), {
+      owner: "admin",
+      userPath: "x/y",
+    });
+    assert.deepEqual(resolveSharePath("///x/y"), {
+      owner: "admin",
+      userPath: "x/y",
+    });
+  });
+
+  it("only maps anchored data and user-files paths", () => {
+    assert.deepEqual(resolveSharePath("data/eve/files/docs"), {
+      owner: "eve",
+      userPath: "docs",
+    });
+    assert.deepEqual(resolveSharePath("/www/nextcloud/data/eve/files/docs"), {
+      owner: "eve",
+      userPath: "docs",
+    });
+    // The leading-slash form outside /www/nextcloud is a reserved VFS root,
+    // not the documented data/ shortcut.
+    assert.deepEqual(resolveSharePath("/data/eve/files"), {
+      owner: "admin",
+      userPath: "data/eve/files",
+    });
+    // A near-miss must not be mistaken for a user-files shortcut.
+    assert.deepEqual(resolveSharePath("data/eve/filesx"), {
+      owner: "admin",
+      userPath: "data/eve/filesx",
+    });
+    assert.deepEqual(resolveSharePath("prefix/data/eve/files"), {
+      owner: "admin",
+      userPath: "prefix/data/eve/files",
+    });
+    assert.deepEqual(resolveSharePath("bob/files"), {
+      owner: "bob",
+      userPath: "",
+    });
+    assert.deepEqual(resolveSharePath("prefix/bob/files"), {
+      owner: "admin",
+      userPath: "prefix/bob/files",
+    });
+  });
+
+  it("does not treat any VFS root as a user id", () => {
+    for (const root of ["www", "persist", "tmp", "internal", "data"]) {
+      assert.deepEqual(resolveSharePath(`/${root}/files/x`, "admin"), {
+        owner: "admin",
+        userPath: `${root}/files/x`,
+      });
+    }
+  });
+});
+
+describe("resolveWriteFileTarget root detection", () => {
+  it("keeps every absolute VFS prefix absolute and trims the path", () => {
+    for (const path of [
+      "/www/nextcloud/x",
+      "/persist/x",
+      "/tmp/x",
+      "/internal/x",
+      "/etc/x",
+    ]) {
+      assert.deepEqual(resolveWriteFileTarget(path), {
+        target: path,
+        scanUid: null,
+      });
+    }
+    const absoluteUser = `${NEXTCLOUD_DATA_DIR}/ann/files`;
+    assert.deepEqual(resolveWriteFileTarget(`  ${absoluteUser}  `), {
+      target: absoluteUser,
+      scanUid: "ann",
+    });
+  });
+
+  it("treats reserved top-level folders as Nextcloud-root paths", () => {
+    for (const root of ["www", "persist", "tmp", "internal", "data"]) {
+      assert.deepEqual(resolveWriteFileTarget(`${root}/files/x`), {
+        target: `${NEXTCLOUD_ROOT}/${root}/files/x`,
+        scanUid: null,
+      });
+    }
+    assert.deepEqual(resolveWriteFileTarget("/data/files/x"), {
+      target: "/data/files/x",
+      scanUid: null,
+    });
+    assert.deepEqual(resolveWriteFileTarget("/tmp/bob/files/x"), {
+      target: "/tmp/bob/files/x",
+      scanUid: null,
+    });
+  });
+
+  it("maps the /<uid>/files shortcut only when it is the whole path", () => {
+    assert.deepEqual(resolveWriteFileTarget("/ann/files/a.md"), {
+      target: `${NEXTCLOUD_DATA_DIR}/ann/files/a.md`,
+      scanUid: "ann",
+    });
+    assert.deepEqual(resolveWriteFileTarget("ann/filesx"), {
+      target: `${NEXTCLOUD_ROOT}/ann/filesx`,
+      scanUid: null,
+    });
+    assert.deepEqual(resolveWriteFileTarget("foo/ann/files"), {
+      target: `${NEXTCLOUD_ROOT}/foo/ann/files`,
+      scanUid: null,
+    });
+    assert.deepEqual(resolveWriteFileTarget(undefined), {
+      target: "",
+      scanUid: null,
+    });
+  });
+});
+
+describe("parseJsonFromPhpOutput brace selection", () => {
+  it("uses the last complete JSON object and rejects one-sided braces", () => {
+    assert.deepEqual(parseJsonFromPhpOutput('{"a":1}\nnoise {"b":2}'), {
+      b: 2,
+    });
+    assert.deepEqual(parseJsonFromPhpOutput("{}"), {});
+    assert.deepEqual(parseJsonFromPhpOutput('prefix {"s":"}"}'), { s: "}" });
+    assert.deepEqual(parseJsonFromPhpOutput('{"ok":true} trailing'), {
+      ok: true,
+    });
+    assert.deepEqual(parseJsonFromPhpOutput('x{"a":1}'), { a: 1 });
+    assert.equal(parseJsonFromPhpOutput("{"), null);
+    assert.equal(parseJsonFromPhpOutput("}"), null);
+    assert.equal(parseJsonFromPhpOutput(""), null);
+    assert.equal(parseJsonFromPhpOutput(null), null);
+  });
+});
+
+describe("runsOnReload path classification", () => {
+  it("trims session-only paths before deciding mutability", () => {
+    assert.equal(
+      runsOnReload({ step: "writeFile", path: " /bob/files/a " }),
+      false,
+    );
+    assert.equal(
+      runsOnReload({
+        step: "writeFile",
+        path: ` ${NEXTCLOUD_DATA_DIR}/bob/files/a `,
+      }),
+      false,
+    );
+    assert.equal(
+      runsOnReload({ step: "writeFile", path: " lib/extra.php " }),
+      true,
+    );
+    assert.equal(
+      runsOnReload({ step: "unzip", destination: " /persist/x " }),
+      false,
+    );
+    assert.equal(
+      runsOnReload({ step: "unzip", destination: " /tmp/x " }),
+      true,
+    );
+    assert.equal(
+      runsOnReload({ step: "unzip", path: "/www/nextcloud/config/x" }),
+      false,
+    );
+    assert.equal(runsOnReload({ step: "runOcc" }), false);
+  });
+});
+
+describe("generated occ wrapper escaping", () => {
+  it("escapes quotes and backslashes in env names and values", () => {
+    const script = buildOccScript(["occ", "user:add", "o'neil"], {
+      OC_PASS: "a'b\\c",
+    });
+    assert.ok(script.includes("putenv('OC_PASS=a\\'b\\\\c');"));
+    assert.ok(
+      script.includes('$_SERVER[\'argv\'] = ["occ","user:add","o\'neil"];'),
+    );
+    assert.ok(script.includes("$_SERVER['argc'] = 3;"));
+    assert.ok(script.includes("unset($_SERVER['REQUEST_URI']);"));
+    assert.ok(script.includes(`require '${NEXTCLOUD_ROOT}/console.php';`));
+  });
+});
+
+describe("generated script invariants", () => {
+  it("keeps the full install argv and one putenv line per env var", () => {
+    const install = buildOccInstallScript({});
+    assert.match(
+      install,
+      /\$_SERVER\['argv'\] = \["occ","maintenance:install","--database","sqlite","--database-name","nextcloud","--admin-user","admin","--admin-pass","admin","--admin-email","admin@example\.com","--data-dir","\/www\/nextcloud\/data"\];/u,
+    );
+    const script = buildOccScript(["occ", "status"], { A: "1", B: "2" });
+    assert.ok(script.includes("putenv('A=1');\nputenv('B=2');"));
+  });
+
+  it("keeps empty share defaults and escapes backslashes and quotes", () => {
+    const defaults = buildCreateShareScript();
+    assert.doesNotMatch(defaults, /Stryker/u);
+    assert.ok(defaults.includes("$userPath = '';"));
+    assert.equal((defaults.match(/if \('' !== ''\)/gu) || []).length, 5);
+
+    const escaped = buildCreateShareScript({
+      owner: "o\\neil",
+      userPath: "a\\b'c",
+      note: "n'ote\\",
+    });
+    assert.ok(escaped.includes(String.raw`$owner = 'o\\neil';`));
+    assert.ok(escaped.includes(String.raw`$userPath = 'a\\b\'c';`));
+    assert.ok(escaped.includes(String.raw`setNote('n\'ote\\');`));
+  });
+});

@@ -71,3 +71,16 @@ describe("sandboxed iframe compatibility", () => {
     assert.match(script, /\/playground\/scope\/php83-nc33/u);
   });
 });
+
+describe("sandbox compatibility with an empty request path", () => {
+  it("defaults to the origin root instead of throwing", () => {
+    assert.deepEqual(consumeSandboxCompatibility(""), {
+      requestPath: "/",
+      compatible: false,
+    });
+    assert.deepEqual(consumeSandboxCompatibility(undefined), {
+      requestPath: "/",
+      compatible: false,
+    });
+  });
+});

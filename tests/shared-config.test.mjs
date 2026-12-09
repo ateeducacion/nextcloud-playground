@@ -18,6 +18,14 @@ describe("isOpcacheEnabled", () => {
     assert.equal(isOpcacheEnabled(null, { opcache: "1" }), false);
   });
 
+  it("keeps the config default for absent parameters and coerces booleans", () => {
+    assert.equal(isOpcacheEnabled(undefined, { opcache: false }), false);
+    assert.equal(isOpcacheEnabled("", { opcache: false }), false);
+    assert.equal(isOpcacheEnabled(false, { opcache: true }), false);
+    assert.equal(isOpcacheEnabled(true, { opcache: false }), true);
+    assert.equal(isOpcacheEnabled(0, { opcache: true }), false);
+  });
+
   it("lets the URL parameter override the config", () => {
     for (const on of ["1", "true", "on", "yes", "anything"]) {
       assert.equal(isOpcacheEnabled(on, { opcache: false }), true, on);
@@ -47,8 +55,10 @@ describe("loadPlaygroundConfig", () => {
 
   it("retries after a failed load instead of caching the rejection", async () => {
     let calls = 0;
-    globalThis.fetch = async () => {
+    const inits = [];
+    globalThis.fetch = async (_url, init) => {
       calls += 1;
+      inits.push(init);
       if (calls === 1) {
         return new Response("", { status: 503 });
       }
@@ -59,5 +69,6 @@ describe("loadPlaygroundConfig", () => {
     assert.deepStrictEqual(await loadPlaygroundConfig(), { runtimes: [] });
     assert.deepStrictEqual(await loadPlaygroundConfig(), { runtimes: [] });
     assert.strictEqual(calls, 2);
+    assert.deepStrictEqual(inits[0], { cache: "no-store" });
   });
 });

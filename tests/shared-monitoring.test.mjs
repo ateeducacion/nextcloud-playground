@@ -238,3 +238,174 @@ describe("runtimeErrorExtra", () => {
     });
   });
 });
+
+describe("monitoring payload exactness", () => {
+  it("records seconds-scale timestamps with the playground sdk and logger", () => {
+    const before = Date.now() / 1000;
+    const event = buildEvent({ message: "x" });
+    const after = Date.now() / 1000;
+    assert.ok(event.timestamp >= before && event.timestamp <= after);
+    assert.deepStrictEqual(event.sdk, {
+      name: "nextcloud-playground-monitoring",
+      version: "1.0.0",
+    });
+    assert.strictEqual(event.logger, "nextcloud-playground");
+  });
+
+  it("omits empty tags/extra/release instead of attaching empty objects", () => {
+    const event = buildEvent({ message: "x", tags: {}, extra: {} });
+    assert.strictEqual("tags" in event, false);
+    assert.strictEqual("extra" in event, false);
+    assert.strictEqual("release" in event, false);
+  });
+
+  it("marks exceptions as generic/handled and frames as in-app", () => {
+    const event = buildEvent({ error: new Error("boom") });
+    const exception = event.exception.values[0];
+    assert.deepStrictEqual(exception.mechanism, {
+      type: "generic",
+      handled: true,
+    });
+    assert.strictEqual(exception.stacktrace.frames.at(-1).in_app, true);
+  });
+
+  it("defaults anonymous frame names and skips <anonymous> locations", () => {
+    const frames = parseStackFrames(
+      [
+        "at https://x/a.js:1:2",
+        "at <anonymous>:3:4",
+        "fn@https://x/b.js:5:6",
+      ].join("\n"),
+    );
+    assert.deepStrictEqual(
+      frames.map((frame) => frame.function),
+      ["fn", "?"],
+    );
+    assert.strictEqual(frames[0].in_app, true);
+  });
+
+  it("omits the envelope dsn when none is configured but keeps the sdk", () => {
+    const header = JSON.parse(
+      buildEnvelope(buildEvent({ message: "hi" })).split("\n")[0],
+    );
+    assert.strictEqual(header.dsn, undefined);
+    assert.deepStrictEqual(header.sdk, {
+      name: "nextcloud-playground-monitoring",
+      version: "1.0.0",
+    });
+  });
+
+  it("posts keepalive envelopes to the DSN ingest URL", () => {
+    const { calls, fetchImpl } = createCapturingFetch();
+    const client = createMonitoringClient({ dsn: TEST_DSN, fetchImpl });
+    client.captureMessage("hi");
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].url, parseDsn(TEST_DSN).envelopeUrl);
+    assert.strictEqual(calls[0].options.keepalive, true);
+    assert.match(
+      calls[0].url,
+      /sentry_client=nextcloud-playground-monitoring%2F1\.0\.0/u,
+    );
+  });
+});
+
+describe("DSN and stack parsing edge cases", () => {
+  it("rejects project ids with surrounding non-digits", () => {
+    assert.strictEqual(parseDsn("https://key@host/22x"), null);
+    assert.strictEqual(parseDsn("https://key@host/x222"), null);
+  });
+
+  it("builds the envelope URL for a root DSN without a double slash", () => {
+    const parsed = parseDsn("https://key@host/222/");
+    assert.strictEqual(parsed.projectId, "222");
+    assert.ok(
+      parsed.envelopeUrl.startsWith("https://host/api/222/envelope/"),
+      parsed.envelopeUrl,
+    );
+  });
+
+  it("handles anonymous frames, missing parentheses and multi-digit positions", () => {
+    assert.deepStrictEqual(parseStackFrames(42), []);
+    assert.deepStrictEqual(
+      parseStackFrames("https://x/a.js:3:7").map((frame) => frame.function),
+      ["?"],
+    );
+    assert.deepStrictEqual(
+      parseStackFrames("at  inner (https://x/a.js:10:15)"),
+      [
+        {
+          function: "inner",
+          filename: "https://x/a.js",
+          lineno: 10,
+          colno: 15,
+          in_app: true,
+        },
+      ],
+    );
+    assert.strictEqual(parseStackFrames("at fn (https://x/a.js:1:2").length, 1);
+    assert.deepStrictEqual(
+      parseStackFrames("x at fn (https://x/a.js:1:2)"),
+      [],
+    );
+    assert.deepStrictEqual(
+      parseStackFrames("fn@https://x/a.js:3:7 trailing"),
+      [],
+    );
+    assert.strictEqual(
+      parseStackFrames("fn@https://x/a.js:15:25")[0].colno,
+      25,
+    );
+  });
+});
+
+describe("monitoring without browser globals", () => {
+  it("omits request data when location is unavailable", () => {
+    const event = buildEvent({ message: "x" });
+    assert.strictEqual("request" in event, false);
+  });
+
+  it("generates a 32-hex id when crypto itself is unavailable", () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "crypto");
+    Object.defineProperty(globalThis, "crypto", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      assert.match(buildEvent({ message: "x" }).event_id, /^[0-9a-f]{32}$/u);
+    } finally {
+      Object.defineProperty(globalThis, "crypto", original);
+    }
+  });
+
+  it("disables the client when no fetch implementation exists", () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+    Object.defineProperty(globalThis, "fetch", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      assert.strictEqual(
+        createMonitoringClient({ dsn: TEST_DSN }).enabled,
+        false,
+      );
+    } finally {
+      Object.defineProperty(globalThis, "fetch", original);
+    }
+  });
+
+  it("tolerates a missing error or rejection event", () => {
+    const handlers = new Map();
+    const client = initMonitoring({
+      dsn: TEST_DSN,
+      fetchImpl: () => Promise.resolve(),
+      scope: {
+        addEventListener: (name, handler) => handlers.set(name, handler),
+      },
+    });
+    assert.strictEqual(client.enabled, true);
+    assert.doesNotThrow(() => handlers.get("error")(undefined));
+    assert.doesNotThrow(() => handlers.get("unhandledrejection")(undefined));
+  });
+});
