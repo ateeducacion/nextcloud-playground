@@ -43,6 +43,12 @@ it("boots with the URL parameters and serves queued PHP requests", async () => {
   assert.equal(post.text, "POST:http://localhost/login:user=admin");
 
   // A body on GET/HEAD is dropped instead of making Request() throw.
+  const getBody = await env.fetch({
+    url: "http://localhost/status.php",
+    body: "ignored",
+  });
+  assert.equal(getBody.status, 201);
+  assert.equal(getBody.text, "GET:http://localhost/status.php:");
   const head = await env.fetch({
     url: "http://localhost/status.php",
     method: "HEAD",
@@ -73,6 +79,15 @@ it("boots with the URL parameters and serves queued PHP requests", async () => {
 
   const progress = env.shell.filter((entry) => entry.kind === "progress");
   assert.ok(progress.length >= 3);
+  assert.equal(
+    progress.find((entry) => entry.title === "Downloading Nextcloud core")
+      ?.detail,
+    "Downloading Nextcloud core: 50%",
+  );
+  assert.equal(
+    progress.find((entry) => entry.title === "Refreshing PHP runtime")?.detail,
+    "Booting PHP 8.3.",
+  );
   assert.ok(
     progress.every((entry) => entry.progress === 0.375),
     "progress never moves back below the core download ratio",

@@ -179,7 +179,7 @@ async function loadSw({
       body,
     });
     if (mode) Object.defineProperty(request, "mode", { value: mode });
-    if (referrer)
+    if (referrer !== undefined)
       Object.defineProperty(request, "referrer", { value: referrer });
     let responded = null;
     listeners.fetch({
@@ -339,12 +339,12 @@ test("the internal proxy forwards to the configured addon proxy", async () => {
   );
   assert.equal(new TextDecoder().decode(postCall.init.body), "payload");
 
-  // The config is fetched once per worker lifetime.
-  assert.equal(
-    sw.fetchCalls.filter((call) => call.url.endsWith("playground.config.json"))
-      .length,
-    1,
+  // The config is fetched once per worker lifetime, bypassing the HTTP cache.
+  const configCalls = sw.fetchCalls.filter((call) =>
+    call.url.endsWith("playground.config.json"),
   );
+  assert.equal(configCalls.length, 1);
+  assert.deepEqual(configCalls[0].init, { cache: "no-store" });
 });
 
 test("the internal proxy fails with 502 when no proxy is configured", async () => {
@@ -936,4 +936,165 @@ test("a scope without a trailing slash is the app base path", async () => {
   const sw = await loadSw({ scope: `${ORIGIN}/app` });
   await sw.request("/app/playground/s1/php83/index.php");
   assert.equal(sw.forwarded[0].request.url, `${ORIGIN}/index.php`);
+});
+
+test("attribute URL rewriting decodes HTML entities exactly once", async () => {
+  const html = [
+    '<a href="search.php?q=&lt;b&gt;">rel</a>',
+    '<a href="/index.php/login?q=&lt;b&gt;">abs</a>',
+    '<a href="search.php?q=&amp;lt;">amp-lt</a>',
+    '<a href="search.php?q=&amp;quot;">amp-quot</a>',
+    '<a href="search.php?q=1&amp;b=2">query</a>',
+    '<a href="search.php?q=&quot;onmouseover=&quot;alert(1)">quote</a>',
+    '<a href="search.php?q=&#x3C;b&#x3E;">hex</a>',
+    '<a href="search.php?q=&#60;b&#62;">dec</a>',
+    '<a href="search.php?q=&#x110000;">bad</a>',
+    '<a href="search.php?q=&#x10FFFF;">max</a>',
+    '<a href="search.php?q=&#0;">nul</a>',
+  ].join("");
+  const sw = await loadSw({
+    phpHandler: () => ({
+      body: html,
+      headers: { "content-type": "text/html; charset=utf-8" },
+    }),
+  });
+  const body = await (await sw.request("/playground/s1/php83/")).text();
+
+  // htmlspecialchars() output is decoded before the URL is re-parsed...
+  assert.match(body, /href="search\.php\?q=&lt;b&gt;"/u);
+  assert.match(
+    body,
+    /href="\/playground\/s1\/php83\/index\.php\/login\?q=%3Cb%3E"/u,
+  );
+  // ...and re-encoded exactly once, so a literal &lt; text stays escaped.
+  assert.match(body, /href="search\.php\?q=&amp;lt;"/u);
+  assert.match(body, /href="search\.php\?q=&amp;quot;"/u);
+  assert.match(body, /href="search\.php\?q=1&amp;b=2"/u);
+  assert.match(
+    body,
+    /href="search\.php\?q=&quot;onmouseover=&quot;alert\(1\)"/u,
+  );
+  assert.match(body, /href="search\.php\?q=&lt;b&gt;"/u);
+  // An out-of-range numeric entity must not throw and must stay inert text.
+  assert.match(body, /href="search\.php\?q=&amp;#x110000;"/u);
+  // The boundaries of the valid range still decode.
+  assert.ok(
+    body.includes(`href="search.php?q=${String.fromCodePoint(0x10ffff)}"`),
+  );
+  assert.ok(body.includes(`href="search.php?q=${String.fromCodePoint(0)}"`));
+});
+
+test("every shell prefix stays on the network even from a scoped page", async () => {
+  const sw = await loadSw();
+  const prefixes = [
+    "/assets/app.js",
+    "/src/shared/config.js",
+    "/vendor/lib.js",
+    "/php-worker.js",
+    "/sw.js",
+    "/remote.html",
+    "/index.html",
+    "/favicon.ico",
+  ];
+  for (const path of prefixes) {
+    const response = await sw.request(path, {
+      referrer: `${ORIGIN}/playground/s1/php83/`,
+    });
+    assert.equal(await response.text(), `net:${ORIGIN}${path}`, path);
+  }
+  assert.equal(sw.forwarded.length, 0);
+
+  // The config file is a shell asset: served by the network, never by PHP.
+  const config = await sw.request("/playground.config.json", {
+    referrer: `${ORIGIN}/playground/s1/php83/`,
+  });
+  assert.deepEqual(await config.json(), { addonProxyUrl: "" });
+  assert.equal(sw.forwarded.length, 0);
+
+  // The bare prefix without its trailing slash is not a shell file.
+  await sw.request("/assets", {
+    referrer: `${ORIGIN}/playground/s1/php83/`,
+  });
+  assert.equal(sw.forwarded.at(-1).request.url, `${ORIGIN}/assets`);
+});
+
+test("a request without a referrer passes through instead of throwing", async () => {
+  const sw = await loadSw();
+  const response = await sw.request("/apps/x/api", { referrer: "" });
+  assert.equal(await response.text(), `net:${ORIGIN}/apps/x/api`);
+  assert.equal(sw.forwarded.length, 0);
+});
+
+test("one PHP bridge per scope is reused across requests", async () => {
+  const sw = await loadSw();
+  await sw.request("/playground/s1/php83/a");
+  await sw.request("/playground/s1/php83/b");
+  assert.equal(sw.channels.length, 1);
+  assert.equal(sw.forwarded.length, 2);
+});
+
+test("the scoped base without a trailing slash is forwarded at the root", async () => {
+  const sw = await loadSw();
+  await sw.request("/playground/s1/php83");
+  assert.equal(sw.forwarded.length, 1);
+  assert.equal(sw.forwarded[0].request.url, `${ORIGIN}/`);
+});
+
+test("GET and HEAD forward no body while other methods keep their bytes", async () => {
+  const sw = await loadSw();
+  await sw.request("/playground/s1/php83/a");
+  await sw.request("/playground/s1/php83/b", { method: "HEAD" });
+  await sw.request("/playground/s1/php83/c", {
+    method: "POST",
+    body: "payload",
+  });
+  assert.equal(sw.forwarded[0].request.body, null);
+  assert.equal(sw.forwarded[1].request.body, null);
+  assert.equal(
+    new TextDecoder().decode(sw.forwarded[2].request.body),
+    "payload",
+  );
+});
+
+test("rewrites data-* URL attributes with long and unusual names", async () => {
+  const html = [
+    '<div data-file-url="/a" DATA-X-URL="/b" data-action="/c" data-href="/d" data-url="/e"></div>',
+    "<a HREF='/up'>u</a>",
+    '<form action="/post?x=1&amp;y=2"></form>',
+    '<div data-url=""></div>',
+  ].join("");
+  const sw = await loadSw({
+    phpHandler: () => ({
+      body: html,
+      headers: { "content-type": "text/html" },
+    }),
+  });
+  const body = await (await sw.request("/playground/s1/php83/")).text();
+  for (const path of ["a", "b", "c", "d", "e"]) {
+    assert.match(body, new RegExp(`="/playground/s1/php83/${path}"`, "u"));
+  }
+  assert.match(body, /HREF='\/playground\/s1\/php83\/up'/u);
+  assert.match(body, /action="\/playground\/s1\/php83\/post\?x=1&amp;y=2"/u);
+  assert.match(body, /data-url=""/u);
+});
+
+test("reads the CSP nonce from meta and script attributes in several shapes", async () => {
+  const cases = [
+    ['<meta name="csp-nonce" content="x" nonce="m1">', "m1"],
+    ["<meta name='csp-nonce' nonce='m2'>", "m2"],
+    ['<meta  name="csp-nonce" nonce="m3">', "m3"],
+    ['<meta name="csp-nonce" content="x" nonce="ab">', "ab"],
+    ['<script type="text/javascript" nonce="s1"></script>', "s1"],
+    ['<script data-x="1" nonce="s2"></script>', "s2"],
+  ];
+  for (const [head, nonce] of cases) {
+    const sw = await loadSw({
+      phpHandler: () => ({
+        body: `<html><head>${head}</head></html>`,
+        headers: { "content-type": "text/html" },
+      }),
+    });
+    const body = await (await sw.request("/playground/s1/php83/")).text();
+    assert.match(body, new RegExp(`<script nonce="${nonce}">`, "u"), head);
+  }
 });

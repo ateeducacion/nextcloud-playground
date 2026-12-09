@@ -312,16 +312,42 @@ function escapeHtml(str) {
     .replaceAll("'", "&#39;");
 }
 
+const NAMED_ATTRIBUTE_ENTITIES = {
+  amp: "&",
+  apos: "'",
+  colon: ":",
+  gt: ">",
+  lt: "<",
+  quot: "\"",
+  sol: "/",
+};
+
+// Decode every entity in a single pass. Sequential replaceAll() calls would
+// decode the output of an earlier replacement (&amp;quot; -> "&quot;" -> '"'),
+// turning literal entity text into markup. A single regex replaces each match
+// exactly once, and an out-of-range numeric entity stays as inert text instead
+// of throwing and aborting the whole HTML rewrite.
+const ATTRIBUTE_ENTITY_RE =
+  /&(?:#x([0-9a-f]+)|#(\d+)|(amp|apos|colon|gt|lt|quot|sol));/giu;
+
 function decodeHtmlAttributeEntities(value) {
-  return value
-    .replace(/&#x([0-9a-f]+);/giu, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#([0-9]+);/gu, (_, dec) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replaceAll("&amp;", "&")
-    .replaceAll("&quot;", "\"")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'")
-    .replaceAll("&sol;", "/")
-    .replaceAll("&colon;", ":");
+  return String(value).replace(
+    ATTRIBUTE_ENTITY_RE,
+    (match, hex, dec, name) => {
+      if (name) {
+        return NAMED_ATTRIBUTE_ENTITIES[name.toLowerCase()] ?? match;
+      }
+      const codePoint = Number.parseInt(hex ?? dec, hex ? 16 : 10);
+      if (
+        !Number.isFinite(codePoint) ||
+        codePoint < 0 ||
+        codePoint > 0x10ffff
+      ) {
+        return match;
+      }
+      return String.fromCodePoint(codePoint);
+    },
+  );
 }
 
 function rewriteHtmlAttributeUrl(rawValue, { origin, scopeId, runtimeId }) {
