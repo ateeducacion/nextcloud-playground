@@ -169,3 +169,22 @@ describe("shared storage helpers", () => {
     );
   });
 });
+
+describe("scope reuse from session storage", () => {
+  it("reuses an active scope already persisted in the session", () => {
+    const sessionStorage = createSessionStorage({
+      "nextcloud-playground:active": "stored-scope",
+    });
+    withGlobals(
+      {
+        window: {
+          location: { href: "https://example.com/" },
+          sessionStorage,
+        },
+      },
+      () => {
+        assert.equal(getOrCreateScopeId(), "stored-scope");
+      },
+    );
+  });
+});

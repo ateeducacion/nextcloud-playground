@@ -8,6 +8,7 @@ import {
 import {
   bootAfterUnreplayedCrash,
   createSnapshotManager,
+  DEFAULT_MAX_CRASH_DATA_DIR_BYTES,
   isEmscriptenNetworkError,
   isFatalWasmError,
   isSafeToReplay,
@@ -468,5 +469,168 @@ describe("snapshot manager: restore and clear", () => {
     await m.hydrate({ _php: raw });
     const fresh = fakeRawPhp({}, { failWrite: () => true });
     assert.equal((await m.restore({ _php: fresh })).restored, false);
+  });
+});
+
+describe("snapshot manager: byte boundaries and partial snapshots", () => {
+  it("defaults the crash data-dir budget to 16 MiB", () => {
+    assert.equal(DEFAULT_MAX_CRASH_DATA_DIR_BYTES, 16 * 1024 * 1024);
+  });
+
+  it("allows a data dir exactly at the byte budget", async () => {
+    const { m } = manager({ maxCrashDataDirBytes: 3 });
+    const raw = fakeRawPhp({
+      [PLAYGROUND_DB_PATH]: bytes(1),
+      [`${NEXTCLOUD_DATA_DIR}/a`]: bytes(3),
+    });
+    assert.deepEqual(await m.hydrate({ _php: raw }), {
+      captured: true,
+      dataDirMode: "fallback",
+    });
+    assert.equal(m.hasPendingRestore, true);
+  });
+
+  it("falls back to scanning when flushPersistence returns undefined", async () => {
+    const { m } = manager();
+    const php = {
+      _php: fakeRawPhp({
+        [PLAYGROUND_DB_PATH]: bytes(1),
+        [`${NEXTCLOUD_DATA_DIR}/a`]: bytes(2),
+      }),
+      flushPersistence: async () => undefined,
+    };
+    assert.deepEqual(await m.hydrate(php), {
+      captured: true,
+      dataDirMode: "fallback",
+    });
+  });
+
+  it("treats a data dir that is not reported as existing as empty", async () => {
+    const { m } = manager();
+    const raw = fakeRawPhp({
+      [PLAYGROUND_DB_PATH]: bytes(0),
+      [`${NEXTCLOUD_DATA_DIR}/a`]: bytes(1),
+    });
+    const fileExists = raw.fileExists;
+    raw.fileExists = (path) =>
+      path === NEXTCLOUD_DATA_DIR ? false : fileExists(path);
+    assert.equal((await m.hydrate({ _php: raw })).captured, true);
+    assert.equal(m.hasPendingRestore, false);
+  });
+
+  it("abandons the snapshot when the raw API is missing", async () => {
+    const { m } = manager();
+    assert.deepEqual(await m.hydrate({ _php: undefined }), {
+      captured: false,
+      reason: "db-read-failed",
+    });
+    assert.equal(m.hasPendingRestore, false);
+  });
+
+  it("does not keep an empty fallback file list as a pending restore", async () => {
+    const { m } = manager();
+    const raw = fakeRawPhp({ [PLAYGROUND_DB_PATH]: bytes(0) });
+    assert.equal((await m.hydrate({ _php: raw })).captured, true);
+    assert.equal(m.hasPendingRestore, false);
+  });
+
+  it("does not keep an empty addon file list as a pending restore", async () => {
+    const { m } = manager();
+    m.trackAddonDir("/www/nextcloud/apps/empty");
+    const raw = fakeRawPhp({ [PLAYGROUND_DB_PATH]: bytes(0) });
+    raw.dirs.add("/www/nextcloud/apps/empty");
+    assert.equal((await m.hydrate({ _php: raw })).captured, true);
+    assert.equal(m.hasPendingRestore, false);
+  });
+
+  it("keeps addon-only and data-only snapshots pending", async () => {
+    const addon = manager().m;
+    addon.trackAddonDir("/www/nextcloud/apps/a");
+    await addon.hydrate({
+      _php: fakeRawPhp({
+        [PLAYGROUND_DB_PATH]: bytes(0),
+        "/www/nextcloud/apps/a/f": bytes(1),
+      }),
+    });
+    assert.equal(addon.hasPendingRestore, true);
+
+    const data = manager().m;
+    await data.hydrate({
+      _php: fakeRawPhp({
+        [PLAYGROUND_DB_PATH]: bytes(0),
+        [`${NEXTCLOUD_DATA_DIR}/f`]: bytes(1),
+      }),
+    });
+    assert.equal(data.hasPendingRestore, true);
+  });
+
+  it("recreates parent directories before restoring nested files", async () => {
+    const { m } = manager();
+    m.trackAddonDir("/www/nextcloud/apps/a");
+    await m.hydrate({
+      _php: fakeRawPhp({
+        [PLAYGROUND_DB_PATH]: bytes(1),
+        "/www/nextcloud/apps/a/deep/dir/f.txt": bytes(1),
+      }),
+    });
+    const fresh = fakeRawPhp();
+    const result = await m.restore({ _php: fresh });
+    assert.equal(result.restored, true);
+    assert.ok(fresh.mkdirs.includes("/www/nextcloud/apps/a/deep/dir"));
+    assert.deepEqual(
+      fresh.files.get("/www/nextcloud/apps/a/deep/dir/f.txt"),
+      bytes(1),
+    );
+  });
+});
+
+describe("snapshot manager: stat-only limits and error reporting", () => {
+  it("rejects a stat-reported oversize file before reading it", async () => {
+    const { m } = manager({ maxCrashDataDirBytes: 4 });
+    const raw = fakeRawPhp(
+      {
+        [PLAYGROUND_DB_PATH]: bytes(0),
+        [`${NEXTCLOUD_DATA_DIR}/a`]: new Uint8Array(0),
+      },
+      { stat: () => ({ size: 100 }) },
+    );
+    assert.deepEqual(await m.hydrate({ _php: raw }), {
+      captured: false,
+      reason: "size-limit",
+    });
+  });
+
+  it("creates each shared parent directory once when restoring addons", async () => {
+    const { m } = manager();
+    m.trackAddonDir("/apps/a");
+    await m.hydrate({
+      _php: fakeRawPhp({
+        [PLAYGROUND_DB_PATH]: bytes(1),
+        "/apps/a/deep/f1": bytes(1),
+        "/apps/a/deep/dir/f2": bytes(1),
+        "/apps/a/deep/f3": bytes(1),
+      }),
+    });
+    const fresh = fakeRawPhp();
+    await m.restore({ _php: fresh });
+    assert.deepEqual(fresh.mkdirs, ["/apps/a/deep/dir"]);
+  });
+
+  it("reports the DB read failure as an error with its message", async () => {
+    const { m, messages } = manager();
+    await m.hydrate({ _php: fakeRawPhp({}) });
+    assert.equal(messages[0].kind, "error");
+    assert.match(messages[0].detail, /failed to read DB: cannot read/u);
+    assert.match(messages[0].detail, /using the last persisted checkpoint/u);
+  });
+
+  it("does not keep a journal-mode checkpoint pending when the DB is empty", async () => {
+    const { m } = manager();
+    const php = {
+      _php: fakeRawPhp({ [PLAYGROUND_DB_PATH]: bytes(0) }),
+      flushPersistence: async () => ({ enabled: true, ok: true }),
+    };
+    assert.equal((await m.hydrate(php)).captured, true);
+    assert.equal(m.hasPendingRestore, false);
   });
 });

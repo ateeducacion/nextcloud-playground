@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "tap",
+  "tap": {
+    "testFiles": [
+      "tests/*.test.mjs"
+    ]
+  },
+  "mutate": [
+    "src/shared/**/*.js",
+    "src/runtime/blueprint-steps.js",
+    "src/runtime/blueprint-step-utils.js",
+    "src/runtime/install-script.js",
+    "src/runtime/autologin-script.js",
+    "src/runtime/share-script.js",
+    "src/runtime/fs-persistence.js",
+    "src/runtime/crash-recovery.js",
+    "src/runtime/php-compat.js",
+    "src/runtime/manifest.js",
+    "src/runtime/bootstrap-paths.js",
+    "src/shell/blueprint-editor-core.js",
+    "sw.js",
+    "php-worker.js"
+  ],
+  "ignorePatterns": [
+    "/.claude",
+    "/.agents",
+    "/assets/nextcloud",
+    "/assets/manifests",
+    "/dist",
+    "/sw.bundle.js*",
+    "/vendor",
+    "/.cache",
+    "/coverage",
+    "/test-results",
+    "/playwright-report",
+    "/reports",
+    "/site"
+  ],
+  "incremental": true,
+  "incrementalFile": "reports/mutation/stryker-incremental.json",
+  "reporters": [
+    "clear-text",
+    "progress",
+    "html",
+    "json"
+  ],
+  "htmlReporter": {
+    "fileName": "reports/mutation/index.html"
+  },
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "tempDirName": ".stryker-tmp",
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": null
+  }
+}

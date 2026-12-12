@@ -156,3 +156,12 @@ describe("registerClassicServiceWorker", () => {
     );
   });
 });
+
+describe("registerClassicServiceWorker without a navigator", () => {
+  it("throws the unsupported marker instead of a TypeError", async () => {
+    await assert.rejects(
+      registerClassicServiceWorker("sw.bundle.js", undefined),
+      (error) => isServiceWorkerUnsupportedError(error),
+    );
+  });
+});

@@ -41,6 +41,8 @@ it("retries the boot after a step before bootstrapNextcloud() fails", async () =
   const failed = await env.fetch({ url: "http://localhost/index.php" });
   assert.equal(failed.status, 500);
   assert.match(failed.text, /config fetch failed/);
+  assert.equal(failed.headers["content-type"], "text/html; charset=utf-8");
+  assert.equal(failed.headers["cache-control"], "no-store");
 
   const booted = await env.fetch({ url: "http://localhost/index.php" });
   assert.equal(booted.status, 200);

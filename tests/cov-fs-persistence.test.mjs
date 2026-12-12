@@ -429,3 +429,83 @@ describe("SQLITE_TEMP_FILE_RE", () => {
     assert.ok(!SQLITE_TEMP_FILE_RE.test("/d/owncloud.db"));
   });
 });
+
+describe("initFsPersistence IndexedDB schema", () => {
+  function installStrictIndexedDb() {
+    const stores = new Map();
+    const modes = [];
+    const openCalls = [];
+    globalThis.indexedDB = {
+      open(name, version) {
+        openCalls.push([name, version]);
+        const req = {};
+        queueMicrotask(() => {
+          const fresh = !stores.has(name);
+          if (fresh) stores.set(name, new Map());
+          const db = {
+            objectStoreNames: {
+              contains: (store) => stores.get(name).has(store),
+            },
+            createObjectStore(store, options) {
+              stores.get(name).set(store, { rows: [], options });
+            },
+            transaction(store, mode) {
+              modes.push([store, mode]);
+              const tx = {};
+              const rows = stores.get(name).get(store).rows;
+              tx.objectStore = () => ({
+                getAll() {
+                  const result = {};
+                  queueMicrotask(() => {
+                    result.result = rows.slice();
+                    result.onsuccess?.();
+                  });
+                  return result;
+                },
+                clear() {
+                  rows.length = 0;
+                },
+                add(value) {
+                  rows.push(value);
+                },
+              });
+              queueMicrotask(() => tx.oncomplete?.());
+              return tx;
+            },
+            close() {},
+          };
+          req.result = db;
+          if (fresh) req.onupgradeneeded?.({ target: { result: db } });
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+    return { stores, modes, openCalls };
+  }
+
+  it("creates an auto-increment ops store and opens the right modes", async () => {
+    const idb = installStrictIndexedDb();
+    const php = fakePhp();
+    const { flushNow } = await initFsPersistence(php, "strict");
+    assert.deepEqual(idb.openCalls, [["nextcloud-fs-journal:strict", 1]]);
+    assert.deepEqual(idb.stores.get("nextcloud-fs-journal:strict").get("ops"), {
+      rows: [],
+      options: { autoIncrement: true },
+    });
+
+    php.files.set("/persist/a", enc("a"));
+    php[__private__dont__use].FS.write({ path: "/persist/a" });
+    await flushNow();
+    assert.deepEqual(idb.modes, [
+      ["ops", "readonly"],
+      ["ops", "readonly"],
+      ["ops", "readwrite"],
+    ]);
+    assert.equal(
+      ops(idb.stores, "strict").rows[0].path,
+      "/persist/a",
+      "the schema created during onupgradeneeded is usable",
+    );
+  });
+});

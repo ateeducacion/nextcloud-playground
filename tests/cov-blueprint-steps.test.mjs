@@ -671,3 +671,328 @@ describe("unzip step", () => {
     assert.match(messages.at(-1), /Step "unzip" failed/);
   });
 });
+
+describe("input trimming", () => {
+  it("trims app, group, user and config values passed to occ", async () => {
+    const php = fakePhp();
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [
+          { step: "enableApp", app: " text " },
+          { step: "disableApp", appId: " firstrunwizard " },
+          { step: "createGroup", group: " staff " },
+          { step: "createUser", username: " alice ", password: "pw" },
+          { step: "addUserToGroup", uid: " bob ", gid: " staff " },
+          { step: "setConfig", key: " theme ", value: " dark " },
+        ],
+      },
+      publish,
+    });
+    assert.deepEqual(php.runs.map(occArgv), [
+      ["occ", "app:enable", "--force", "text"],
+      ["occ", "app:disable", "firstrunwizard"],
+      ["occ", "group:add", "staff"],
+      ["occ", "user:add", "--password-from-env", "alice"],
+      ["occ", "group:adduser", "staff", "bob"],
+      ["occ", "config:system:set", " theme ", "--value", " dark "],
+    ]);
+  });
+
+  it("trims installApp, writeFile and unzip paths", async () => {
+    const zip = zipSync({ "appinfo/info.xml": enc("<info/>") });
+    stubFetch(() => new Response(zip));
+    const fs = fakeFs();
+    const php = fakePhp({ onRun: () => "INSTALL_OK 1", binaryFs: fs });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [
+          { step: "installApp", appId: " z ", url: " https://x/z.zip " },
+          { step: "writeFile", path: " notes/a.md ", content: "hi" },
+        ],
+      },
+      publish,
+    });
+    assert.ok(php.written.has("/tmp/z-install.zip"));
+    assert.ok(php.written.has(`${NEXTCLOUD_ROOT}/notes/a.md`));
+    assert.ok(!php.written.has(`${NEXTCLOUD_ROOT}/ notes/a.md`));
+  });
+});
+
+describe("installNextcloud marker", () => {
+  it("publishes the idempotent marker and counts the step", async () => {
+    const { messages, publish } = collect();
+    const result = await executeBlueprintSteps({
+      php: fakePhp(),
+      blueprint: { steps: [{ step: "installNextcloud" }] },
+      publish,
+    });
+    assert.equal(result.executed, 1);
+    assert.deepEqual(messages, ["Nextcloud is already installed."]);
+  });
+});
+
+describe("installApp archive shapes", () => {
+  it("keeps every entry when appinfo/info.xml sits at the archive root", async () => {
+    stubFetch(
+      () =>
+        new Response(
+          gzipTar({
+            "appinfo/info.xml": enc("<info/>"),
+            "lib/App.php": enc("<?php"),
+            "README.md": enc("readme"),
+          }),
+        ),
+    );
+    const fs = fakeFs();
+    const php = fakePhp({ binaryFs: fs });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "installApp", appId: "root", url: "https://x/r.tgz" }],
+      },
+      publish,
+    });
+    assert.deepEqual([...fs.files.keys()].sort(), [
+      `${NEXTCLOUD_ROOT}/apps/root/README.md`,
+      `${NEXTCLOUD_ROOT}/apps/root/appinfo/info.xml`,
+      `${NEXTCLOUD_ROOT}/apps/root/lib/App.php`,
+    ]);
+  });
+
+  it("writes gzip entries through the raw PHP FS when no binary FS exists", async () => {
+    stubFetch(
+      () => new Response(gzipTar({ "pkg/appinfo/info.xml": enc("<info/>") })),
+    );
+    const fs = fakeFs();
+    const php = fakePhp({ ownFs: fs });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "installApp", appId: "own", url: "https://x/o.tgz" }],
+      },
+      publish,
+    });
+    assert.deepEqual(
+      [...fs.files.keys()],
+      [`${NEXTCLOUD_ROOT}/apps/own/appinfo/info.xml`],
+    );
+  });
+
+  it("uses the resolved binary FS in the ZIP fallback", async () => {
+    stubFetch(
+      () => new Response(zipSync({ "inner/appinfo/info.xml": enc("<info/>") })),
+    );
+    const fs = fakeFs();
+    const php = fakePhp({
+      binaryFs: fs,
+      onRun: () => "NO_ZIP_EXT",
+    });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "installApp", appId: "bf", url: "https://x/b.zip" }],
+      },
+      publish,
+    });
+    assert.deepEqual(
+      [...fs.files.keys()],
+      [`${NEXTCLOUD_ROOT}/apps/bf/appinfo/info.xml`],
+    );
+  });
+});
+
+describe("createShare defaults and diagnostics", () => {
+  it("passes empty optional values when the step omits them", async () => {
+    const php = fakePhp({ onRun: () => '{"ok":true}' });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "createShare", path: "/a", shareType: "link" }],
+      },
+      publish,
+    });
+    const script = php.runs[0];
+    assert.doesNotMatch(script, /Stryker was here!/u);
+    assert.equal(
+      (script.match(/if \('' !== ''\)/g) || []).length,
+      5,
+      "each optional share field must keep its empty-string guard",
+    );
+  });
+
+  it("truncates raw PHP output in the warning to 300 characters", async () => {
+    const raw = "E".repeat(400);
+    const php = fakePhp({ onRun: () => raw });
+    const { messages, publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: { steps: [{ step: "createShare", path: "/a" }] },
+      publish,
+    });
+    assert.equal(
+      messages.at(-1),
+      `[warning] Step "createShare" failed: ${"E".repeat(300)}`,
+    );
+  });
+
+  it("falls back to a generic message when PHP output is blank", async () => {
+    const php = fakePhp({ onRun: () => "" });
+    const { messages, publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: { steps: [{ step: "createShare", path: "/a" }] },
+      publish,
+    });
+    assert.equal(
+      messages.at(-1),
+      '[warning] Step "createShare" failed: createShare failed',
+    );
+  });
+
+  it("reports a thrown non-Error value verbatim", async () => {
+    stubFetch(() => {
+      throw "network down";
+    });
+    const { messages, publish } = collect();
+    await executeBlueprintSteps({
+      php: fakePhp(),
+      blueprint: {
+        steps: [
+          { step: "unzip", destination: "/tmp/x", url: "https://x/a.zip" },
+        ],
+      },
+      publish,
+    });
+    assert.match(messages.at(-1), /Step "unzip" failed: .*network down/u);
+  });
+});
+
+describe("writeFile parent creation", () => {
+  it("writes a root file without trying to create a parent directory", async () => {
+    const php = fakePhp();
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "writeFile", path: "/root.txt", content: "x" }],
+      },
+      publish,
+    });
+    assert.equal(dec(php.written.get("/root.txt")), "x");
+    assert.deepEqual(php.mkdirs, []);
+  });
+});
+
+describe("writeFile parent directory selection", () => {
+  it("creates the parent directory, never the target file path", async () => {
+    const php = fakePhp();
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "writeFile", path: "/a/b.txt", content: "x" }],
+      },
+      publish,
+    });
+    assert.deepEqual(php.mkdirs, ["/a"]);
+    assert.equal(dec(php.written.get("/a/b.txt")), "x");
+  });
+
+  it("creates a directory when analyzePath returns no result", async () => {
+    const php = fakePhp();
+    php.analyzePath = async () => undefined;
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "writeFile", path: "/d/e.txt", content: "x" }],
+      },
+      publish,
+    });
+    assert.deepEqual(php.mkdirs, ["/d"]);
+    assert.equal(dec(php.written.get("/d/e.txt")), "x");
+  });
+});
+
+describe("unzip destination resolution", () => {
+  it("trims a relative destination and keeps it under the Nextcloud root", async () => {
+    stubFetch(() => new Response(zipSync({ "a.txt": enc("a") })));
+    const php = fakePhp({ onRun: () => "UNZIP_OK 1" });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [
+          { step: "unzip", destination: " apps/x ", url: "https://x/a.zip" },
+        ],
+      },
+      publish,
+    });
+    assert.match(php.runs[0], /\$target = '\/www\/nextcloud\/apps\/x';/u);
+    assert.doesNotMatch(php.runs[0], / apps\/x /u);
+  });
+
+  it("uses the resolved binary FS in the ZIP fallback", async () => {
+    stubFetch(() => new Response(zipSync({ "static/a.txt": enc("a") })));
+    const fs = fakeFs();
+    const php = fakePhp({ binaryFs: fs, onRun: () => "UNZIP_ERR open=19" });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [
+          { step: "unzip", destination: "/tmp/out", url: "https://x/a.zip" },
+        ],
+      },
+      publish,
+    });
+    assert.deepEqual([...fs.files.keys()], ["/tmp/out/a.txt"]);
+  });
+});
+
+describe("PHP extraction staging", () => {
+  it("keeps the app and unzip staging directories distinct", async () => {
+    stubFetch(() => new Response(zipSync({ "appinfo/info.xml": enc("<i/>") })));
+    const php = fakePhp({ onRun: () => "INSTALL_OK 1" });
+    const { publish } = collect();
+    await executeBlueprintSteps({
+      php,
+      blueprint: {
+        steps: [{ step: "installApp", appId: "z", url: "https://x/z.zip" }],
+      },
+      publish,
+    });
+    assert.match(php.runs[0], /\$stage = '\/tmp\/z-stage';/u);
+  });
+});
+
+describe("progress ratios", () => {
+  it("advances monotonically inside the blueprint phase", async () => {
+    const php = fakePhp();
+    const ratios = [];
+    const steps = [
+      { step: "enableApp", app: "a" },
+      { step: "disableApp", app: "b" },
+      { step: "createGroup", group: "g" },
+      { step: "runOcc", args: ["status"] },
+    ];
+    await executeBlueprintSteps({
+      php,
+      blueprint: { steps },
+      publish: (_message, ratio) => ratios.push(ratio),
+    });
+    assert.equal(ratios.length, steps.length);
+    for (const [index, ratio] of ratios.entries()) {
+      assert.ok(ratio >= 0.78 && ratio < 0.85, `${ratio}`);
+      if (index > 0) assert.ok(ratio > ratios[index - 1]);
+    }
+  });
+});

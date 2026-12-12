@@ -6,6 +6,7 @@ import {
   decodeBlueprintParam,
   encodeBlueprintParam,
   exportBlueprintPayload,
+  knownStepTypes,
   loadActiveBlueprint,
   normalizeBlueprint,
   parseImportedBlueprintPayload,
@@ -237,6 +238,8 @@ describe("resolveBlueprintForShell in a browser", () => {
     const bp = await resolveBlueprintForShell("s1", config);
     assert.equal(bp.landingPage, "/apps/files");
     assert.equal(fetchCalls[0].url, "https://play.example/app/bps/demo.json");
+    assert.deepEqual(fetchCalls[0].init, { cache: "no-store" });
+    assert.deepEqual(JSON.parse(store.get(KEY)), bp);
   });
 
   it("reports the HTTP status when ?blueprint-url= fails", async () => {
@@ -255,6 +258,7 @@ describe("resolveBlueprintForShell in a browser", () => {
     const bp = await resolveBlueprintForShell("s1", config);
     assert.deepEqual(bp.steps, [{ step: "enableApp", app: "a" }]);
     assert.match(warnings[0], /deprecated/);
+    assert.deepEqual(JSON.parse(store.get(KEY)), bp);
   });
 
   it("loads config.defaultBlueprintUrl, or builds the default", async () => {
@@ -279,5 +283,262 @@ describe("resolveBlueprintForShell in a browser", () => {
     const local = await resolveBlueprintForShell("s1", config);
     assert.deepEqual(local, buildDefaultBlueprint(config));
     assert.deepEqual(JSON.parse(store.get(KEY)), local);
+  });
+});
+
+describe("blueprint param codec edge cases", () => {
+  it("rejects empty, non-base64, non-UTF-8 and non-JSON payloads", async () => {
+    await assert.rejects(decodeBlueprintParam("   "), /payload is empty/u);
+    await assert.rejects(decodeBlueprintParam("!!!!"), /not valid base64/u);
+    await assert.rejects(
+      decodeBlueprintParam(Buffer.from([0xff]).toString("base64")),
+      /not valid UTF-8/u,
+    );
+    await assert.rejects(
+      decodeBlueprintParam(Buffer.from("nope").toString("base64")),
+      /not valid JSON/u,
+    );
+  });
+
+  it("only treats a genuine gzip header as compressed", async () => {
+    // Valid UTF-8 payloads that are not gzip: a lone 0x1f, 0x1f followed by
+    // another byte, and leading NULs. They must fail as JSON, not as gzip.
+    for (const bytes of [[0x1f], [0x1f, 0x41], [0x00, 0x00], [0x1f, 0x00]]) {
+      await assert.rejects(
+        decodeBlueprintParam(Buffer.from(bytes).toString("base64url")),
+        /not valid JSON/u,
+        Buffer.from(bytes).toString("hex"),
+      );
+    }
+  });
+
+  it("treats a two-byte gzip magic as compressed even if truncated", async () => {
+    // A truncated gzip stream is not decodable as JSON/UTF-8 plain text; the
+    // decoder must route it through DecompressionStream based on the magic.
+    await assert.rejects(
+      decodeBlueprintParam(Buffer.from([0x1f, 0x8b]).toString("base64url")),
+      (error) => !/not valid (UTF-8|JSON)/u.test(error.message),
+    );
+  });
+
+  it("leaves small blueprints uncompressed and compresses large ones", async () => {
+    const small = await encodeBlueprintParam({});
+    assert.equal(
+      Buffer.from(small, "base64url").toString("utf8").startsWith("{"),
+      true,
+    );
+    assert.deepEqual(await decodeBlueprintParam(small), {});
+
+    const big = {
+      steps: Array.from({ length: 200 }, (_, i) => ({
+        step: "runOcc",
+        args: [`status-${i}`],
+      })),
+    };
+    const encoded = await encodeBlueprintParam(big);
+    const bytes = Buffer.from(encoded, "base64url");
+    assert.equal(bytes[0], 0x1f);
+    assert.equal(bytes[1], 0x8b);
+    assert.deepEqual(await decodeBlueprintParam(encoded), big);
+  });
+});
+
+describe("buildDefaultBlueprint documented defaults", () => {
+  it("keeps the default author, description, debug and compatibility flags", () => {
+    const bp = buildDefaultBlueprint({});
+    assert.equal(
+      bp.$schema.endsWith("/assets/blueprints/blueprint-schema.json"),
+      true,
+    );
+    assert.deepEqual(bp.meta, {
+      title: "Nextcloud Playground Blueprint",
+      author: "nextcloud-playground",
+      description: "Default Nextcloud Playground blueprint.",
+    });
+    assert.deepEqual(bp.debug, { enabled: false });
+    assert.deepEqual(bp.browserCompatibility, { sandboxedIframes: "strict" });
+    assert.equal(bp.landingPage, "/index.php/login");
+    assert.deepEqual(bp.siteOptions, {
+      title: "Nextcloud Playground",
+      locale: "en",
+      timezone: "UTC",
+    });
+    assert.deepEqual(bp.admin, {
+      username: "admin",
+      password: "admin",
+      email: "admin@example.com",
+    });
+    assert.deepEqual(bp.steps, []);
+  });
+});
+
+describe("normalizeBlueprint strictness and step preservation", () => {
+  it("only accepts boolean true for debug and the exact service-worker opt-in", () => {
+    assert.equal(
+      normalizeBlueprint({ debug: { enabled: "true" } }, {}).debug.enabled,
+      false,
+    );
+    assert.equal(
+      normalizeBlueprint(
+        { browserCompatibility: { sandboxedIframes: "service-worker" } },
+        {},
+      ).browserCompatibility.sandboxedIframes,
+      "service-worker",
+    );
+    assert.equal(
+      normalizeBlueprint(
+        { browserCompatibility: { sandboxedIframes: "loose" } },
+        {},
+      ).browserCompatibility.sandboxedIframes,
+      "strict",
+    );
+  });
+
+  it("normalizes steps, preserves unknown types and drops malformed entries", () => {
+    const bp = normalizeBlueprint(
+      {
+        steps: [
+          { type: " runOcc ", args: ["status"] },
+          "nope",
+          null,
+          [],
+          { step: "   " },
+          { step: "futureStep", custom: { x: 1 } },
+          { step: "createUser", username: "a" },
+        ],
+      },
+      {},
+    );
+    assert.deepEqual(bp.steps, [
+      { step: "runOcc", args: ["status"] },
+      { step: "futureStep", custom: { x: 1 } },
+      { step: "createUser", username: "a" },
+    ]);
+  });
+
+  it("expands trimmed apps and falls back to login credentials", () => {
+    const bp = normalizeBlueprint(
+      {
+        apps: [" text ", 3, null, ""],
+        login: { username: "root", password: "pw" },
+      },
+      {},
+    );
+    assert.deepEqual(bp.steps, [
+      { step: "enableApp", app: "text" },
+      { step: "enableApp", app: "3" },
+    ]);
+    assert.deepEqual(bp.admin, {
+      username: "root",
+      password: "pw",
+      email: "admin@example.com",
+    });
+  });
+
+  it("falls back per field for empty or wrongly typed values", () => {
+    const bp = normalizeBlueprint(
+      {
+        $schema: 42,
+        meta: { title: "M" },
+        landingPage: 0,
+        siteOptions: { title: "", locale: "", timezone: "" },
+      },
+      {
+        siteTitle: "Site",
+        locale: "es",
+        timezone: "Atlantic/Canary",
+        landingPath: "/index.php/login",
+      },
+    );
+    assert.equal(bp.$schema, buildDefaultBlueprint({}).$schema);
+    assert.deepEqual(bp.meta, {
+      title: "M",
+      author: "nextcloud-playground",
+      description: "Default Nextcloud Playground blueprint.",
+    });
+    assert.equal(bp.landingPage, "/index.php/login");
+    assert.deepEqual(bp.siteOptions, {
+      title: "Site",
+      locale: "es",
+      timezone: "Atlantic/Canary",
+    });
+  });
+
+  it("treats null and non-object inputs as an empty blueprint", () => {
+    for (const input of [null, undefined, "text", [], 7]) {
+      assert.deepEqual(
+        normalizeBlueprint(input, config),
+        buildDefaultBlueprint(config),
+      );
+    }
+  });
+});
+
+describe("knownStepTypes", () => {
+  it("exposes every supported Nextcloud step name", () => {
+    assert.deepEqual(knownStepTypes().sort(), [
+      "addUserToGroup",
+      "createGroup",
+      "createShare",
+      "createUser",
+      "disableApp",
+      "enableApp",
+      "installApp",
+      "installNextcloud",
+      "login",
+      "runOcc",
+      "setConfig",
+      "unzip",
+      "writeFile",
+    ]);
+  });
+});
+
+describe("parseImportedBlueprintPayload without a payload", () => {
+  it("normalizes null and undefined as a blueprint instead of throwing", () => {
+    for (const input of [null, undefined]) {
+      const result = parseImportedBlueprintPayload(input, config);
+      assert.equal(result.type, "blueprint");
+      assert.deepEqual(result.blueprint, normalizeBlueprint({}, config));
+    }
+  });
+});
+
+describe("resolveBlueprintForShell remote fetch policy", () => {
+  const realFetch = globalThis.fetch;
+  let fetchCalls;
+  let stored;
+
+  beforeEach(() => {
+    fetchCalls = [];
+    stored = new Map();
+    globalThis.window = {
+      location: { href: "https://play.example/" },
+      sessionStorage: {
+        getItem: (key) => stored.get(key) ?? null,
+        setItem: (key, value) => stored.set(key, value),
+        removeItem: (key) => stored.delete(key),
+      },
+    };
+    globalThis.fetch = async (url, init) => {
+      fetchCalls.push({ url: String(url), init });
+      return new Response(JSON.stringify({}), { status: 200 });
+    };
+  });
+
+  afterEach(() => {
+    delete globalThis.window;
+    globalThis.fetch = realFetch;
+  });
+
+  it("loads the default blueprint with no-store as well", async () => {
+    await resolveBlueprintForShell("s1", {
+      ...config,
+      defaultBlueprintUrl: "default.json",
+    });
+    assert.deepEqual(fetchCalls, [
+      { url: "https://play.example/default.json", init: { cache: "no-store" } },
+    ]);
+    assert.ok(stored.has("nextcloud-playground:blueprint:s1"));
   });
 });

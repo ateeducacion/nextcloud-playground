@@ -346,3 +346,116 @@ describe("phpResponseToResponse headers", () => {
     assert.equal(bare.status, 201);
   });
 });
+
+describe("MIME mapping for static files", () => {
+  it("maps every supported extension and falls back to octet-stream", () => {
+    const expected = {
+      css: "text/css; charset=utf-8",
+      gif: "image/gif",
+      html: "text/html; charset=utf-8",
+      ico: "image/x-icon",
+      jpeg: "image/jpeg",
+      jpg: "image/jpeg",
+      js: "application/javascript; charset=utf-8",
+      mjs: "application/javascript; charset=utf-8",
+      json: "application/json; charset=utf-8",
+      map: "application/json; charset=utf-8",
+      png: "image/png",
+      svg: "image/svg+xml",
+      txt: "text/plain; charset=utf-8",
+      wasm: "application/wasm",
+      webp: "image/webp",
+      woff: "font/woff",
+      woff2: "font/woff2",
+      xml: "application/xml; charset=utf-8",
+    };
+    for (const [extension, contentType] of Object.entries(expected)) {
+      const { php } = fakePhp({
+        files: { [`/www/nextcloud/f.${extension}`]: "x" },
+      });
+      const response = wrapPhpInstance(php).serveStatic(`/f.${extension}`);
+      assert.equal(
+        response.headers.get("content-type"),
+        contentType,
+        extension,
+      );
+    }
+    const { php } = fakePhp({ files: { "/www/nextcloud/f.unknown": "x" } });
+    assert.equal(
+      wrapPhpInstance(php)
+        .serveStatic("/f.unknown")
+        .headers.get("content-type"),
+      "application/octet-stream",
+    );
+  });
+});
+
+describe("wrapPhpInstance CGI variables", () => {
+  it("pins protocol, client address and user agent", async () => {
+    const { php, runs } = fakePhp();
+    await wrapPhpInstance(php).request({ url: "/" });
+    const server = runs[0].$_SERVER;
+    assert.equal(server.SERVER_PROTOCOL, "HTTP/1.1");
+    assert.equal(server.REMOTE_ADDR, "127.0.0.1");
+    assert.equal(server.HTTP_USER_AGENT, "NextcloudPlayground/1.0 (WASM)");
+    assert.equal(server.QUERY_STRING, "");
+    assert.equal(server.REQUEST_URI, "/");
+  });
+
+  it("defaults the HTTP port and parses query-only URLs", async () => {
+    const { php, runs } = fakePhp();
+    await wrapPhpInstance(php, { absoluteUrl: "http://cloud.example" }).request(
+      { url: "?only=1" },
+    );
+    assert.equal(runs[0].$_SERVER.SERVER_PORT, "80");
+    assert.equal(runs[0].$_SERVER.HTTPS, "");
+    assert.equal(runs[0].$_SERVER.QUERY_STRING, "only=1");
+    assert.equal(runs[0].$_SERVER.REQUEST_URI, "?only=1");
+  });
+
+  it("keeps CONTENT_LENGTH from its own header, not from a later one", async () => {
+    const { php, runs } = fakePhp();
+    await wrapPhpInstance(php).request({
+      url: "/upload.php",
+      method: "POST",
+      headers: { "content-length": "10", "x-extra": "v" },
+      body: encoder.encode("0123456789"),
+    });
+    assert.equal(runs[0].$_SERVER.CONTENT_LENGTH, "10");
+  });
+
+  it("does not set a body length for GET or HEAD", async () => {
+    const { php, runs } = fakePhp();
+    const wrapped = wrapPhpInstance(php);
+    await wrapped.request(new Request("http://localhost/x"));
+    await wrapped.request(
+      new Request("http://localhost/x", { method: "HEAD" }),
+    );
+    for (const run of runs) {
+      assert.equal("CONTENT_LENGTH" in run.$_SERVER, false);
+      assert.equal("content-length" in run.headers, false);
+    }
+  });
+});
+
+describe("wrapPhpInstance cookie header detection", () => {
+  it("finds Set-Cookie case-insensitively even when another header is first", async () => {
+    const { php, runs } = fakePhp({
+      responses: [phpReply({ "x-other": ["a"], "Set-Cookie": ["sid=1"] })],
+    });
+    const wrapped = wrapPhpInstance(php);
+    await wrapped.request({});
+    await wrapped.request({});
+    assert.equal(runs[1].$_SERVER.HTTP_COOKIE, "sid=1");
+  });
+
+  it("trims cookie names and values from Set-Cookie", async () => {
+    const { php, runs } = fakePhp({
+      responses: [phpReply({ "set-cookie": ["  spaced  =  value  ; path=/"] })],
+    });
+    const wrapped = wrapPhpInstance(php);
+    await wrapped.request({});
+    await wrapped.request({});
+    assert.equal(runs[1].$_SERVER.HTTP_COOKIE, "spaced=value");
+  });
+});

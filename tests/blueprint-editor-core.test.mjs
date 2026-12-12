@@ -174,3 +174,32 @@ describe("buildBlueprintRunUrl", () => {
     );
   });
 });
+
+describe("highlightJson exact tokenizer output", () => {
+  it("preserves punctuation and wraps every token type exactly once", () => {
+    assert.strictEqual(
+      highlightJson('{"a": 1.5, "b": -2e-3, "c": true, "d": null, "e":"<&"}'),
+      '{<span class="bp-tok-key">&quot;a&quot;</span>: <span class="bp-tok-number">1.5</span>, <span class="bp-tok-key">&quot;b&quot;</span>: <span class="bp-tok-number">-2e-3</span>, <span class="bp-tok-key">&quot;c&quot;</span>: <span class="bp-tok-boolean">true</span>, <span class="bp-tok-key">&quot;d&quot;</span>: <span class="bp-tok-null">null</span>, <span class="bp-tok-key">&quot;e&quot;</span>:<span class="bp-tok-string">&quot;&lt;&amp;&quot;</span>}',
+    );
+  });
+
+  it("keeps an escaped quote inside one string token", () => {
+    assert.strictEqual(
+      highlightJson('{"a\\"b": 1}'),
+      '{<span class="bp-tok-key">&quot;a\\&quot;b&quot;</span>: <span class="bp-tok-number">1</span>}',
+    );
+  });
+});
+
+describe("createBlueprintValidationResult non-string input", () => {
+  it("reports an empty blueprint instead of parsing numbers or objects", () => {
+    for (const input of [undefined, null, 42, {}, []]) {
+      const result = createBlueprintValidationResult(input, {
+        normalizeBlueprint: () => ({}),
+      });
+      assert.equal(result.valid, false, String(input));
+      assert.equal(result.stage, "json", String(input));
+      assert.equal(result.message, "Blueprint cannot be empty.", String(input));
+    }
+  });
+});

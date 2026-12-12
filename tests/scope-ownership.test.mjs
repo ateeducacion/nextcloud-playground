@@ -57,3 +57,26 @@ it("isolates shell messages by runtime generation", async () => {
     createShellChannel("second", "same"),
   );
 });
+
+describe("scope ownership without navigator", () => {
+  it("fails closed with the Web Locks error", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await assert.rejects(
+        Promise.resolve().then(() => acquireScopeOwnership("tab")),
+        /Web Locks/,
+      );
+    } finally {
+      if (original) {
+        Object.defineProperty(globalThis, "navigator", original);
+      } else {
+        delete globalThis.navigator;
+      }
+    }
+  });
+});

@@ -3,7 +3,7 @@ NC_MAJOR ?= 35
 NC_RELEASE ?= latest-35
 
 .PHONY: help up deps build-version prepare bundle bundle-all bundle-30 bundle-31 bundle-32 bundle-33 bundle-34 bundle-35 \
-        serve test coverage test-e2e lint format clean reset perf-compare
+        serve test coverage test-mutation test-e2e lint format clean reset perf-compare
 
 help:
 	@printf '%s\n' 'Nextcloud Playground Make targets:' '' \
@@ -15,6 +15,7 @@ help:
 	  '  make up          Run bundle + serve' \
 	  '  make test        Run unit tests' \
 	  '  make coverage    Run unit tests with lcov coverage' \
+	  '  make test-mutation Run incremental StrykerJS mutation tests (slow)' \
 	  '  make test-e2e    Run Playwright browser tests' \
 	  '  make lint        Run Biome linter' \
 	  '  make format      Auto-fix lint and formatting issues' \
@@ -69,6 +70,13 @@ test: build-version
 
 coverage: build-version
 	npx c8 --all --src . --include='*.js' --include='src/**' --include='lib/**' --include='scripts/**' --include='spike/**' --exclude='src/generated/**' --exclude='**/*.config.*' --exclude='sw.bundle.js' --reporter=lcovonly --reporter=text-summary --report-dir=coverage node --test tests/*.test.mjs
+
+# Mutation testing (StrykerJS): incremental, scoped in stryker.config.json.
+# The generated build-version module is required by the tests, so generate it
+# before Stryker copies the project into its sandbox. Report in
+# reports/mutation/index.html.
+test-mutation: build-version
+	npx stryker run
 
 test-e2e:
 	npm run test:e2e

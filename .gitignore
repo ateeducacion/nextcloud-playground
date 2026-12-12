@@ -24,3 +24,8 @@ assets/build-version.json
 sw.bundle.js
 sw.bundle.js.map
 coverage/
+
+# Mutation testing (StrykerJS): reports, sandboxes and diagnostics.
+reports/
+.stryker-tmp/
+stryker.log

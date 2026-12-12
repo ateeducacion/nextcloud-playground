@@ -19,3 +19,17 @@ test("blueprintSourceKey: different blueprint => different key, same => same, ba
   assert.notEqual(blueprintSourceKey(i1), blueprintSourceKey(i2));
   assert.notEqual(blueprintSourceKey(i1), blueprintSourceKey(a));
 });
+
+test("blueprintSourceKey: exact stable hashes and url precedence", () => {
+  // The hash is persisted identity (it decides whether a reload reuses the
+  // journal), so the algorithm must stay stable across releases.
+  assert.equal(blueprintSourceKey("https://x/?blueprint=x"), "inline:3t3x");
+  assert.equal(
+    blueprintSourceKey("https://x/?blueprint-data=x"),
+    "inline:3t3x",
+  );
+  assert.equal(
+    blueprintSourceKey("https://x/?blueprint-url=https://h/a.json&blueprint=x"),
+    "url:https://h/a.json",
+  );
+});

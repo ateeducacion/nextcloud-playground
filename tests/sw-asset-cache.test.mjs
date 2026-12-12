@@ -112,3 +112,84 @@ describe("service worker request interception", () => {
     }
   });
 });
+
+describe("service worker asset cache policy edge cases", () => {
+  it("anchors static extensions at the end of the request path", () => {
+    assert.equal(isStaticAssetPath("/core/font.woff"), true);
+    assert.equal(isStaticAssetPath("/core/font.woff2"), true);
+    assert.equal(isStaticAssetPath("/core/FILES.JS"), true);
+    assert.equal(isStaticAssetPath("/core/files.JS?v=1"), true);
+    // PATH_INFO after the extension is not a static file.
+    assert.equal(
+      isStaticAssetPath("/index.php/apps/files/preview.png/64"),
+      false,
+    );
+    assert.equal(isStaticAssetPath("/core/files"), false);
+    assert.equal(isStaticAssetPath("/core/files.json"), false);
+  });
+
+  it("treats a missing content-type as non-HTML and the header check as case-insensitive", () => {
+    assert.equal(
+      isCacheableAssetResponse(
+        "/core/js/files.js",
+        new Response("x", { status: 200 }),
+      ),
+      true,
+    );
+    assert.equal(
+      isCacheableAssetResponse(
+        "/core/js/files.js",
+        response({ "content-type": "Application/XHTML+XML" }),
+      ),
+      false,
+    );
+  });
+
+  it("requires an explicit max-age only for PHP routes", () => {
+    // No ".php" segment: a static file needs no max-age.
+    assert.equal(
+      isCacheableAssetResponse("/core/js/files.js", response()),
+      true,
+    );
+    // /x.php with no trailing slash is still a PHP route.
+    assert.equal(isCacheableAssetResponse("/index.php", response()), false);
+    assert.equal(
+      isCacheableAssetResponse("/index.php/apps", response()),
+      false,
+    );
+    assert.equal(isCacheableAssetResponse("/x.PHP", response()), false);
+  });
+
+  it("accepts only a positive max-age directive at the start of a directive", () => {
+    for (const cacheControl of [
+      "max-age=1",
+      " max-age=60 , immutable",
+      "private,max-age=31536000",
+    ]) {
+      assert.equal(
+        isCacheableAssetResponse(
+          "/index.php/core/preview.png",
+          response({ "cache-control": cacheControl }),
+        ),
+        true,
+        cacheControl,
+      );
+    }
+    for (const cacheControl of [
+      "max-age=0",
+      "max-age=",
+      "x-max-age=60",
+      "max-age=60foo",
+      "no-cache, max-age=60",
+    ]) {
+      assert.equal(
+        isCacheableAssetResponse(
+          "/index.php/core/preview.png",
+          response({ "cache-control": cacheControl }),
+        ),
+        false,
+        cacheControl,
+      );
+    }
+  });
+});
