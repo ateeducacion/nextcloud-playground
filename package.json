@@ -25,7 +25,7 @@
     "zstddec": "^0.3.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.10",
     "@php-wasm/node": "^3.1.61",
     "@playwright/test": "^1.65.2",
     "@stryker-mutator/core": "^10.1.1",
