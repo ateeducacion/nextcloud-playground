@@ -946,8 +946,8 @@ test("attribute URL rewriting decodes HTML entities exactly once", async () => {
     '<a href="search.php?q=&amp;quot;">amp-quot</a>',
     '<a href="search.php?q=1&amp;b=2">query</a>',
     '<a href="search.php?q=&quot;onmouseover=&quot;alert(1)">quote</a>',
-    '<a href="search.php?q=&#x3C;b&#x3E;">hex</a>',
-    '<a href="search.php?q=&#60;b&#62;">dec</a>',
+    '<a href="search.php?q=&#x3C;hex&#x3E;">hex</a>',
+    '<a href="search.php?q=&#60;dec&#62;">dec</a>',
     '<a href="search.php?q=&#x110000;">bad</a>',
     '<a href="search.php?q=&#x10FFFF;">max</a>',
     '<a href="search.php?q=&#0;">nul</a>',
@@ -974,7 +974,8 @@ test("attribute URL rewriting decodes HTML entities exactly once", async () => {
     body,
     /href="search\.php\?q=&quot;onmouseover=&quot;alert\(1\)"/u,
   );
-  assert.match(body, /href="search\.php\?q=&lt;b&gt;"/u);
+  assert.match(body, /href="search\.php\?q=&lt;hex&gt;"/u);
+  assert.match(body, /href="search\.php\?q=&lt;dec&gt;"/u);
   // An out-of-range numeric entity must not throw and must stay inert text.
   assert.match(body, /href="search\.php\?q=&amp;#x110000;"/u);
   // The boundaries of the valid range still decode.
