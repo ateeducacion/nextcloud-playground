@@ -10,7 +10,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -173,13 +172,6 @@ describe("scripts/chunk-bundles.mjs", () => {
 });
 
 describe("scripts/esbuild.worker.mjs", () => {
-  const phpWebVersion = JSON.parse(
-    readFileSync(
-      createRequire(import.meta.url).resolve("@php-wasm/web/package.json"),
-      "utf8",
-    ),
-  ).version;
-
   function fixtureRepo(runtimes) {
     const dir = tempDir();
     write(join(dir, "playground.config.json"), JSON.stringify({ runtimes }));
@@ -270,10 +262,10 @@ describe("scripts/esbuild.worker.mjs", () => {
       /PHP runtime not bundled in this build: @php-wasm\/web-7-4/,
     );
     assert.match(bundle, /PHP intl not bundled in this build/);
-    assert.ok(
-      bundle.includes(
-        `https://unpkg.com/@php-wasm/web@${phpWebVersion}/shared/icu.dat`,
-      ),
+    // The ICU data comes from unpkg, then jsDelivr, and is checked.
+    assert.match(
+      bundle,
+      /await loadIcuData\(\["https:\/\/unpkg\.com\/@php-wasm\/web@[^/]+\/shared\/icu\.dat", "https:\/\/cdn\.jsdelivr\.net\/npm\/@php-wasm\/web@[^/]+\/shared\/icu\.dat"\], \{ "?integrity"?: "sha256-/,
     );
     assert.doesNotMatch(bundle, /new URL\("\.\/php_8_3\.wasm"/);
     assert.match(
