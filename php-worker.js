@@ -221,6 +221,10 @@ async function getRuntimeState() {
       runtimeId,
     });
 
+    // The clean boot is done. A crash-recovery boot must keep the journal and
+    // the state it restores, so only a failed clean boot is retried as clean.
+    forceCleanBoot = false;
+
     postShell({
       kind: "ready",
       bootstrapped: true,
