@@ -168,14 +168,23 @@ export async function bootstrapNextcloud({
   const versionMatch = existingState?.manifestVersion === manifestVersion;
   const skipInstall = alreadyInstalled && versionMatch && !clean;
 
+  // Installed but never marked as complete: a blueprint step failed after the
+  // install. Nextcloud no longer registers maintenance:install by then, so only
+  // the work that follows it is repeated.
+  const resumeInstall = alreadyInstalled && !existingState && !clean;
+
   if (!skipInstall) {
-    publish("Installing Nextcloud (occ maintenance:install, SQLite).", 0.55);
-    const installRes = await php.run(buildOccInstallScript(config));
-    const installOut = decoder.decode(installRes.bytes || new Uint8Array());
-    if (!(await isInstalled(php))) {
-      throw new Error(
-        `Nextcloud install failed (exit ${installRes.exitCode}):\n${installOut.slice(0, 2000)}`,
-      );
+    if (resumeInstall) {
+      publish("Resuming an install that did not complete.", 0.55);
+    } else {
+      publish("Installing Nextcloud (occ maintenance:install, SQLite).", 0.55);
+      const installRes = await php.run(buildOccInstallScript(config));
+      const installOut = decoder.decode(installRes.bytes || new Uint8Array());
+      if (!(await isInstalled(php))) {
+        throw new Error(
+          `Nextcloud install failed (exit ${installRes.exitCode}):\n${installOut.slice(0, 2000)}`,
+        );
+      }
     }
 
     publish("Applying playground configuration.", 0.68);

@@ -45,6 +45,7 @@ function fakeNextcloud({
   occThrows = false,
   autologin = '{"ok":true}',
   requestError = null,
+  refusesReinstall = false,
   files: seed = {},
   dirs: seedDirs = [],
 } = {}) {
@@ -72,6 +73,10 @@ function fakeNextcloud({
     async run(code) {
       runs.push(code);
       if (code.includes('"maintenance:install"')) {
+        // occ only registers this command while the site is not installed.
+        if (refusesReinstall && text(CONFIG_PHP)?.includes("=> true")) {
+          throw new Error('Command "maintenance:install" is not defined.');
+        }
         if (!installSucceeds) {
           return { exitCode: 1, bytes: encoder.encode("SQLite error") };
         }
@@ -277,6 +282,33 @@ describe("bootstrapNextcloud blueprint steps", () => {
     assert.ok(publish.has(/Step "installApp" failed/));
     assert.ok(publish.has(/not caching the install/));
     assert.equal(fake.files.has(PLAYGROUND_CONFIG_PATH), false);
+  });
+
+  it("retries only the unfinished part when the site is already installed", async () => {
+    let online = false;
+    mock.method(globalThis, "fetch", async () => {
+      if (!online) throw new Error("offline");
+      return new Response("not found", { status: 404 });
+    });
+    const fake = fakeNextcloud({ refusesReinstall: true });
+    const steps = [
+      { step: "installApp", appId: "exe", url: "https://apps.test/exe.zip" },
+    ];
+    await boot(fake, { blueprint: { steps } });
+    fake.runs.length = 0;
+
+    // A reload or a crash recovery finds config.php but no install marker.
+    online = true;
+    const retry = await boot(fake, { blueprint: { steps } });
+    assert.equal(occRuns(fake.runs, "maintenance:install").length, 0);
+    assert.ok(fake.runs.some((code) => code.includes("CONFIG_OK")));
+    assert.ok(retry.publish.has(/Step "installApp" failed/), "step retried");
+    assert.equal(fake.files.has(PLAYGROUND_CONFIG_PATH), false);
+
+    // Once every step works, the install is recorded as complete.
+    await boot(fake, { blueprint: {} });
+    assert.equal(occRuns(fake.runs, "maintenance:install").length, 0);
+    assert.ok(fake.files.has(PLAYGROUND_CONFIG_PATH));
   });
 
   it("keeps the session of a blueprint login instead of the admin autologin", async () => {
