@@ -34,8 +34,9 @@ outside installed skill directories; read the section needed for the task.
 - `nextcloud-fs-journal:<scope>` journals `/persist`, `/www/nextcloud/config`, and
   `/www/nextcloud/data`; the DB is `data/owncloud.db`. See bootstrap-paths.js and
   fs-persistence.js. Do not restrict journaling to /persist or add Moodle exclusions.
-- OPcache uses `nextcloud-opcache:<phpVersion>`, unlike FacturaScripts' bundle-hash
-  namespace. Clean boot clears both journals and initializes them again.
+- OPcache bytecode is not journaled: extraction gives files fresh mtimes each boot,
+  so restored entries never validate. Clean boot clears the scope journal, then
+  reinitializes journaling.
 - Installation is reused for matching installed config and manifest state; on
   reload only session/volatile blueprint steps run (`runsOnReload` in
   `blueprint-steps.js`). Failed installApp prevents caching a fresh
