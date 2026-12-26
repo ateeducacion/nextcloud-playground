@@ -42,6 +42,9 @@ Building needs Node >= 22.15 for native zstd, npm, and the tools listed in
 core. Versions/defaults live in `src/shared/nextcloud-versions.js`, not this guide.
 Generated output is under `assets/nextcloud/`, `assets/manifests/`, and `dist/`.
 
+`scripts/zip-proxy-worker.js` mirrors `scripts/github-proxy-worker.js` from
+`ateeducacion/moodle-playground`. Edit it there and re-sync; do not diverge here.
+
 ## Nextcloud invariants
 
 - `PHP_SAPI` is `wasm`. Run occ through the shebang-free `console.php` wrapper
@@ -99,15 +102,18 @@ not establish browser memory behavior; verify current MEMFS extraction instead.
   MEMFS, never `:memory:`. Preserve the core/mutable separation; do not copy the
   entire core into persistent storage on boot.
 - Mutable data is journaled to IndexedDB and restored for reloads. Scope normally
-  comes from `sessionStorage`; new tabs normally get a new environment, while
-  duplicated tabs or an explicit `?scope=` can reuse a scope. Closing a tab does
-  not guarantee deletion of the underlying IndexedDB database.
+  comes from `sessionStorage`; new tabs normally get a new environment. A Web Lock
+  allows one active tab per scope: a duplicated tab or repeated `?scope=` reports a
+  conflict, and a missing Web Locks API fails closed. Closing a tab does not
+  guarantee deletion of the underlying IndexedDB database.
 - A different blueprint source or Reset Playground forces a clean boot; reloading
   the same blueprint retains the journal. Keep journaling active after clearing it.
   Source identity is defined in `src/shared/paths.js` and handled by the shell.
 - Normalize journal operations before hydration to avoid copying every repeated
   SQLite write. Keep recovery checkpoints coherent; replay only safe GET/HEAD
   requests after a crash, with restart-loop guards intact.
+  Reset `forceCleanBoot` after a clean
+  boot, or crash recovery wipes the data.
 - Worker and Service Worker changes, including their runtime/blueprint imports,
   require `npm run build-worker`. Clear Service Worker caches before manual
   verification; Reset Playground and `?clean=1` clear data, not stale code bundles.
@@ -122,6 +128,10 @@ and runner settings. `make test` runs Node unit tests; `make lint` checks code;
 `make format` applies formatting; `npm run test:e2e` runs browser tests.
 Run checks appropriate to the changed behavior. Documentation-only edits need
 link/frontmatter checks; they do not require rebuilding PHP or running every E2E.
+
+Run one unit file with `make build-version && node --test tests/<name>.test.mjs`;
+`npm test` alone does not generate the ignored `src/generated/build-version.js`.
+CI also runs `mkdocs build --strict`, so broken links in `docs/` fail the build.
 
 For runtime changes, verify clean boot, reload, and the affected UI flow. Reuse the
 existing specs in `tests/e2e/`: an enabled `#address-input` is a shell readiness gate,
@@ -192,5 +202,5 @@ Use the CLI skill for terminal browser exploration, not its plan/generate flow
 for test authoring. Do not install WordPress Blueprint skills: shared step names
 hide incompatible schemas; this project's schema and blueprint docs are authoritative.
 
-Maintainer preference: use `actions/checkout@v7` and
-`erseco/update-agent-skills@v1`. Use `peter-evans/create-pull-request@v8` too. Keep all actions in the skill-update workflow on version tags, not SHAs.
+Exceptions in the skill-update workflow: `peter-evans/create-pull-request` stays on
+`@v8`; `erseco/update-agent-skills` is pinned to a reviewed commit SHA (#189).
