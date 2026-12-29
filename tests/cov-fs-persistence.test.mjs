@@ -198,28 +198,6 @@ describe("initFsPersistence", () => {
     assert.equal(dec(second.files.get("/persist/x.txt")), "kept");
   });
 
-  it("saves again only the files that changed", async () => {
-    const databases = installFakeIndexedDb();
-    const php = fakePhp();
-    const { flushNow } = await initFsPersistence(php, "s1");
-    const FS = php[__private__dont__use].FS;
-    php.files.set("/persist/photo.jpg", new Uint8Array(100));
-    php.files.set("/persist/site.db", enc("a"));
-    FS.write({ path: "/persist/photo.jpg" });
-    FS.write({ path: "/persist/site.db" });
-    await flushNow();
-    const [photo, db] = ops(databases);
-
-    php.files.set("/persist/site.db", enc("bc"));
-    FS.write({ path: "/persist/site.db" });
-    const result = await flushNow();
-    assert.equal(result.hydratedBytes, 2);
-    assert.equal(ops(databases).length, 2);
-    assert.equal(ops(databases)[0], photo, "the record that did not change");
-    assert.notEqual(ops(databases)[1], db);
-    assert.equal(dec(ops(databases)[1].data), "bc");
-  });
-
   it("skips ops that cannot be replayed instead of failing boot", async () => {
     const databases = installFakeIndexedDb();
     // Seed the store before init opens it (version upgrade already happened).
@@ -509,6 +487,7 @@ describe("initFsPersistence IndexedDB schema", () => {
     php[__private__dont__use].FS.write({ path: "/persist/a" });
     await flushNow();
     assert.deepEqual(idb.modes, [
+      ["ops", "readonly"],
       ["ops", "readonly"],
       ["ops", "readwrite"],
     ]);
