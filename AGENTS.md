@@ -110,9 +110,10 @@ not establish browser memory behavior; verify current MEMFS extraction instead.
   the same blueprint retains the journal. Keep journaling active after clearing it.
   Source identity is defined in `src/shared/paths.js` and handled by the shell.
 - Normalize journal operations before hydration to avoid copying every repeated
-  SQLite write. A flush saves only the files that changed: never rewrite the
-  whole store. Keep recovery checkpoints coherent; replay only safe GET/HEAD
-  requests after a crash, with restart-loop guards intact.
+  SQLite write. A flush saves only the files that changed, and of an SQLite
+  database only the 64 KB blocks that changed: never rewrite the whole store.
+  Keep recovery checkpoints coherent; replay only safe GET/HEAD requests after a
+  crash, with restart-loop guards intact.
   Reset `forceCleanBoot` after a clean
   boot, or crash recovery wipes the data.
 - Worker and Service Worker changes, including their runtime/blueprint imports,
