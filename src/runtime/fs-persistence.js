@@ -193,6 +193,7 @@ export async function flushPendingOps({
   shouldFlush = () => true,
   maxBytes = Number.POSITIVE_INFINITY,
   getFileSize = null,
+  gonePaths = new Set(),
 }) {
   if (!pendingOps.some(shouldFlush)) {
     return {
@@ -221,6 +222,9 @@ export async function flushPendingOps({
   const selectedOps = pendingOps.filter(shouldFlush);
   const remainingOps = pendingOps.filter((op) => !shouldFlush(op));
   pendingOps.splice(0, pendingOps.length, ...remainingOps);
+  for (const op of selectedOps) {
+    if (["DELETE", "RENAME"].includes(op.operation)) gonePaths.add(op.path);
+  }
   const normalizedOps = normalizeFilesystemOperations(selectedOps);
 
   let estimatedBytes = 0;
@@ -255,18 +259,22 @@ export async function flushPendingOps({
     const readyOps = hydrated.filter((op) => !isLeft(op));
     let merged = normalizeFilesystemOperations([...current, ...readyOps]);
     // A file that changes and then moves becomes one WRITE of the new path, and
-    // what was saved of the old path would come back in a reload. Remove what is
-    // saved of files that are gone, once no pending change can need it.
-    if (leftOps.length === 0 && pendingOps.length === 0) {
+    // what was saved of the old path would come back in a reload. Remove it once
+    // no pending change can need it. A file that is missing for another reason,
+    // such as a replay that failed, keeps its record.
+    const canClean = leftOps.length === 0 && pendingOps.length === 0;
+    if (canClean) {
       merged = merged.filter(
         (op) =>
           !["CREATE", "WRITE"].includes(op.operation) ||
           op.nodeType !== "file" ||
           op.data ||
+          !gonePaths.has(op.path) ||
           rawPhp.fileExists(op.path),
       );
     }
     await replacePersistedOps(merged);
+    if (canClean) gonePaths.clear();
     pendingOps.unshift(...leftOps);
     const hydratedBytes = readyOps.reduce(
       (sum, op) =>
@@ -299,6 +307,8 @@ export async function flushPendingOps({
 
 function createJournalFlusher(rawPhp, db, pendingOps, saved = []) {
   const savedOps = createSavedOps(db, saved);
+  // Paths that PHP deleted or moved, and that the store may still have.
+  const gonePaths = new Set();
   let flushTimer = null;
   let flushQueue = Promise.resolve();
 
@@ -309,6 +319,7 @@ function createJournalFlusher(rawPhp, db, pendingOps, saved = []) {
         pendingOps,
         loadPersistedOps: () => savedOps.list(),
         replacePersistedOps: (ops) => savedOps.replace(ops),
+        gonePaths,
         ...options,
       }),
     );
