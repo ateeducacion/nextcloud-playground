@@ -128,6 +128,7 @@ function fakePhp({ failReplay = () => false } = {}) {
       files.set(to, files.get(from));
       files.delete(from);
     },
+    fileExists: (path) => files.has(path),
     async readFileAsBuffer(path) {
       if (!files.has(path)) throw new Error(`ENOENT ${path}`);
       return files.get(path);
