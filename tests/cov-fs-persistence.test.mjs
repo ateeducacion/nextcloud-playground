@@ -465,7 +465,8 @@ describe("initFsPersistence IndexedDB schema", () => {
                   return { result: value };
                 },
               });
-              queueMicrotask(() => tx.oncomplete?.());
+              // After the callbacks of the requests, as IndexedDB does.
+              setImmediate(() => tx.oncomplete?.());
               return tx;
             },
             close() {},
