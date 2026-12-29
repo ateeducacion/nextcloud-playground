@@ -9,6 +9,12 @@ import {
   SQLITE_TEMP_FILE_RE,
 } from "../src/runtime/fs-persistence.js";
 
+// IndexedDB tells when the result of a request is ready.
+function answered(request) {
+  queueMicrotask(() => request.onsuccess?.());
+  return request;
+}
+
 const enc = (s) => new TextEncoder().encode(s);
 const dec = (b) => new TextDecoder().decode(b);
 
@@ -42,7 +48,7 @@ function installFakeIndexedDb({ failOpen = false, failTx = false } = {}) {
             tx.objectStore = () => ({
               // The key of a record is the record itself.
               getAll: () => ({ result: rows().slice() }),
-              getAllKeys: () => ({ result: rows().slice() }),
+              getAllKeys: () => answered({ result: rows().slice() }),
               clear() {
                 rows().length = 0;
               },
@@ -453,7 +459,7 @@ describe("initFsPersistence IndexedDB schema", () => {
               const rows = stores.get(name).get(store).rows;
               tx.objectStore = () => ({
                 getAll: () => ({ result: rows.slice() }),
-                getAllKeys: () => ({ result: rows.slice() }),
+                getAllKeys: () => answered({ result: rows.slice() }),
                 add(value) {
                   rows.push(value);
                   return { result: value };
