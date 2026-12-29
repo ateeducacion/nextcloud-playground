@@ -16,7 +16,6 @@ const dec = (b) => new TextDecoder().decode(b);
 // so tests can seed and inspect what the journal persisted.
 function installFakeIndexedDb({ failOpen = false, failTx = false } = {}) {
   const databases = new Map();
-  const fire = (fn, arg) => queueMicrotask(() => fn?.(arg));
   globalThis.indexedDB = {
     databases,
     open(name) {
@@ -37,29 +36,27 @@ function installFakeIndexedDb({ failOpen = false, failTx = false } = {}) {
           objectStoreNames: { contains: (s) => stores.has(s) },
           createObjectStore: (s) => stores.set(s, []),
           close() {},
-          transaction(storeName) {
+          transaction(storeName, mode) {
             const tx = {};
             const rows = () => stores.get(storeName);
             tx.objectStore = () => ({
-              getAll() {
-                const r = {};
-                fire(() => {
-                  r.result = rows().slice();
-                  r.onsuccess?.();
-                });
-                return r;
-              },
+              // The key of a record is the record itself.
+              getAll: () => ({ result: rows().slice() }),
+              getAllKeys: () => ({ result: rows().slice() }),
               clear() {
                 rows().length = 0;
               },
+              delete: (key) => rows().splice(rows().indexOf(key), 1),
               add(value) {
                 rows().push(value);
+                return { result: value };
               },
             });
             setTimeout(() => {
-              if (failTx) {
+              if (failTx && mode === "readwrite") {
                 tx.error = new Error("tx aborted");
                 tx.onerror?.();
+                tx.onabort?.();
               } else {
                 tx.oncomplete?.();
               }
@@ -199,6 +196,28 @@ describe("initFsPersistence", () => {
     const second = fakePhp();
     await initFsPersistence(second, "s1");
     assert.equal(dec(second.files.get("/persist/x.txt")), "kept");
+  });
+
+  it("saves again only the files that changed", async () => {
+    const databases = installFakeIndexedDb();
+    const php = fakePhp();
+    const { flushNow } = await initFsPersistence(php, "s1");
+    const FS = php[__private__dont__use].FS;
+    php.files.set("/persist/photo.jpg", new Uint8Array(100));
+    php.files.set("/persist/site.db", enc("a"));
+    FS.write({ path: "/persist/photo.jpg" });
+    FS.write({ path: "/persist/site.db" });
+    await flushNow();
+    const [photo, db] = ops(databases);
+
+    php.files.set("/persist/site.db", enc("bc"));
+    FS.write({ path: "/persist/site.db" });
+    const result = await flushNow();
+    assert.equal(result.hydratedBytes, 2);
+    assert.equal(ops(databases).length, 2);
+    assert.equal(ops(databases)[0], photo, "the record that did not change");
+    assert.notEqual(ops(databases)[1], db);
+    assert.equal(dec(ops(databases)[1].data), "bc");
   });
 
   it("skips ops that cannot be replayed instead of failing boot", async () => {
@@ -454,19 +473,11 @@ describe("initFsPersistence IndexedDB schema", () => {
               const tx = {};
               const rows = stores.get(name).get(store).rows;
               tx.objectStore = () => ({
-                getAll() {
-                  const result = {};
-                  queueMicrotask(() => {
-                    result.result = rows.slice();
-                    result.onsuccess?.();
-                  });
-                  return result;
-                },
-                clear() {
-                  rows.length = 0;
-                },
+                getAll: () => ({ result: rows.slice() }),
+                getAllKeys: () => ({ result: rows.slice() }),
                 add(value) {
                   rows.push(value);
+                  return { result: value };
                 },
               });
               queueMicrotask(() => tx.oncomplete?.());
@@ -498,7 +509,6 @@ describe("initFsPersistence IndexedDB schema", () => {
     php[__private__dont__use].FS.write({ path: "/persist/a" });
     await flushNow();
     assert.deepEqual(idb.modes, [
-      ["ops", "readonly"],
       ["ops", "readonly"],
       ["ops", "readwrite"],
     ]);
