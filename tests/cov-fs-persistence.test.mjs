@@ -16,7 +16,6 @@ const dec = (b) => new TextDecoder().decode(b);
 // so tests can seed and inspect what the journal persisted.
 function installFakeIndexedDb({ failOpen = false, failTx = false } = {}) {
   const databases = new Map();
-  const fire = (fn, arg) => queueMicrotask(() => fn?.(arg));
   globalThis.indexedDB = {
     databases,
     open(name) {
@@ -37,29 +36,27 @@ function installFakeIndexedDb({ failOpen = false, failTx = false } = {}) {
           objectStoreNames: { contains: (s) => stores.has(s) },
           createObjectStore: (s) => stores.set(s, []),
           close() {},
-          transaction(storeName) {
+          transaction(storeName, mode) {
             const tx = {};
             const rows = () => stores.get(storeName);
             tx.objectStore = () => ({
-              getAll() {
-                const r = {};
-                fire(() => {
-                  r.result = rows().slice();
-                  r.onsuccess?.();
-                });
-                return r;
-              },
+              // The key of a record is the record itself.
+              getAll: () => ({ result: rows().slice() }),
+              getAllKeys: () => ({ result: rows().slice() }),
               clear() {
                 rows().length = 0;
               },
+              delete: (key) => rows().splice(rows().indexOf(key), 1),
               add(value) {
                 rows().push(value);
+                return { result: value };
               },
             });
             setTimeout(() => {
-              if (failTx) {
+              if (failTx && mode === "readwrite") {
                 tx.error = new Error("tx aborted");
                 tx.onerror?.();
+                tx.onabort?.();
               } else {
                 tx.oncomplete?.();
               }
@@ -131,6 +128,7 @@ function fakePhp({ failReplay = () => false } = {}) {
       files.set(to, files.get(from));
       files.delete(from);
     },
+    fileExists: (path) => files.has(path),
     async readFileAsBuffer(path) {
       if (!files.has(path)) throw new Error(`ENOENT ${path}`);
       return files.get(path);
@@ -454,19 +452,11 @@ describe("initFsPersistence IndexedDB schema", () => {
               const tx = {};
               const rows = stores.get(name).get(store).rows;
               tx.objectStore = () => ({
-                getAll() {
-                  const result = {};
-                  queueMicrotask(() => {
-                    result.result = rows.slice();
-                    result.onsuccess?.();
-                  });
-                  return result;
-                },
-                clear() {
-                  rows.length = 0;
-                },
+                getAll: () => ({ result: rows.slice() }),
+                getAllKeys: () => ({ result: rows.slice() }),
                 add(value) {
                   rows.push(value);
+                  return { result: value };
                 },
               });
               queueMicrotask(() => tx.oncomplete?.());
