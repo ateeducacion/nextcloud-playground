@@ -1,0 +1,259 @@
+/**
+ * What the console may do with each occ command. occ itself lists the commands
+ * of the running site for the suggestions, and this policy decides which ones
+ * run: the PHP worker enforces it. See docs/console.md.
+ */
+
+// They only read, so the page of the site is not reloaded after them.
+const READ_COMMANDS = new Set([
+  "app:getpath",
+  "app:list",
+  "background-job:list",
+  "check",
+  "config:app:get",
+  "config:list",
+  "config:system:get",
+  "dav:list-addressbooks",
+  "dav:list-calendar-shares",
+  "dav:list-calendars",
+  "db:info",
+  "encryption:status",
+  "files:get",
+  "files:list",
+  "group:info",
+  "group:list",
+  "help",
+  "info:file",
+  "info:file:space",
+  "info:storages",
+  "list",
+  "security:bruteforce:attempts",
+  "security:certificates",
+  "share:list",
+  "status",
+  "tag:list",
+  "twofactorauth:state",
+  "user:auth-tokens:list",
+  "user:info",
+  "user:lastseen",
+  "user:list",
+  "user:profile",
+  "user:report",
+  "webhook_listeners:list",
+  "workflows:list",
+]);
+
+const WRITE_COMMANDS = new Set([
+  "app:disable",
+  "app:enable",
+  "background-job:execute",
+  "config:app:delete",
+  "config:app:set",
+  "config:system:delete",
+  "config:system:set",
+  "dav:create-addressbook",
+  "dav:create-calendar",
+  "dav:delete-calendar",
+  "dav:move-calendar",
+  "dav:sync-birthday-calendar",
+  "dav:sync-system-addressbook",
+  "files:cleanup",
+  "files:copy",
+  "files:delete",
+  "files:mkdir",
+  "files:move",
+  "files:scan",
+  "files:scan-app-data",
+  "files:touch",
+  "files:transfer-ownership",
+  "group:add",
+  "group:adduser",
+  "group:delete",
+  "group:removeuser",
+  "log:file",
+  "log:manage",
+  "maintenance:mode",
+  "maintenance:repair",
+  "notification:delete",
+  "notification:generate",
+  "security:bruteforce:reset",
+  "tag:add",
+  "tag:delete",
+  "tag:edit",
+  "tag:files:add",
+  "tag:files:delete",
+  "theming:config",
+  "trashbin:cleanup",
+  "trashbin:expire",
+  "trashbin:restore",
+  "trashbin:size",
+  "twofactorauth:disable",
+  "twofactorauth:enable",
+  "twofactorauth:enforce",
+  "user:add",
+  "user:auth-tokens:add",
+  "user:auth-tokens:delete",
+  "user:clear-avatar-cache",
+  "user:delete",
+  "user:disable",
+  "user:enable",
+  "user:resetpassword",
+  "user:setting",
+  "versions:cleanup",
+  "versions:expire",
+]);
+
+const APP_FILES =
+  "changes the folder of the apps, which is not saved: a reload would undo it. Add apps with the installApp step of a blueprint.";
+const INPUT =
+  "reads a file or the standard input, and the console has neither.";
+const BLOCKED_COMMANDS = new Map([
+  ["app:install", APP_FILES],
+  ["app:remove", APP_FILES],
+  ["app:update", APP_FILES],
+  [
+    "background-job:worker",
+    "does not end, and no page would load meanwhile. Use background-job:execute.",
+  ],
+  ["config:import", INPUT],
+  [
+    "db:convert-type",
+    "needs a database server, and the Playground only has SQLite.",
+  ],
+  ["files:put", INPUT],
+  [
+    "integrity:check-core",
+    "would always fail: the Playground adapts the core to run in the browser.",
+  ],
+  ["security:certificates:import", INPUT],
+  [
+    "upgrade",
+    "is not needed. Choose another version in the side panel to start a new site.",
+  ],
+]);
+const UNLISTED =
+  "is not a command of occ, or has not been checked in the Playground. Type list to see the commands of this site.";
+
+// After the name of the command, so that they stay options if the user types
+// "--". The first one silences the notice about the missing PCNTL extension.
+const FIXED_OPTIONS = ["--no-warnings", "--no-ansi", "--no-interaction"];
+
+/**
+ * Turn a typed line into a command to run or an answer that needs no PHP:
+ * `{ access, argv, env }` or `{ result: { stderr, exitCode: null, blocked } }`.
+ */
+export function resolveOccCommand(line) {
+  let args;
+  try {
+    args = parseCommandLine(line);
+  } catch (error) {
+    return { result: { stderr: error.message, exitCode: null } };
+  }
+
+  // user:add and user:resetpassword only take a password from this variable,
+  // written as in a terminal: OC_PASS=secret occ user:add ...
+  const env = {};
+  if (args[0]?.startsWith("OC_PASS=")) {
+    env.OC_PASS = args.shift().slice("OC_PASS=".length);
+  }
+  if (args[0] === "php") {
+    args.shift();
+  }
+  if (args[0] === "occ" || args[0] === "./occ") {
+    args.shift();
+  }
+
+  const [name = "list", ...rest] = args;
+  const access = getOccCommandAccess(name);
+  if (access === "blocked") {
+    return {
+      result: {
+        stderr: `${name} ${BLOCKED_COMMANDS.get(name) || UNLISTED}`,
+        exitCode: null,
+        blocked: true,
+      },
+    };
+  }
+  return { access, argv: ["occ", name, ...FIXED_OPTIONS, ...rest], env };
+}
+
+/** The commands in the answer of `occ list --format=json`, for the shell. */
+export function parseOccCommandList(json) {
+  let commands;
+  try {
+    ({ commands } = JSON.parse(json));
+  } catch {
+    // Without suggestions the console still works.
+    return [];
+  }
+  const order = { read: 0, write: 1, blocked: 2 };
+  return commands
+    .filter(({ name }) => !/^(?:_|completion$)/u.test(name))
+    .map(({ name, description }) => ({
+      name,
+      description,
+      access: getOccCommandAccess(name),
+    }))
+    .sort((a, b) => order[a.access] - order[b.access]);
+}
+
+function getOccCommandAccess(name) {
+  if (READ_COMMANDS.has(name)) {
+    return "read";
+  }
+  return WRITE_COMMANDS.has(name) ? "write" : "blocked";
+}
+
+/**
+ * Split a line at its spaces, with single quotes, double quotes and backslash
+ * as in a shell. There is no shell: |, ;, > and $() are plain text.
+ */
+export function parseCommandLine(line) {
+  const text = String(line);
+  // PHP receives C strings: a NUL would cut an argument after it was checked.
+  if (text.includes("\0")) {
+    throw new Error("The command contains a character that is not allowed.");
+  }
+
+  const args = [];
+  let current = null;
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    const next = text[i + 1];
+    if (quote) {
+      if (char === quote) {
+        quote = null;
+      } else if (
+        char === "\\" &&
+        quote === '"' &&
+        (next === '"' || next === "\\")
+      ) {
+        current += next;
+        i += 1;
+      } else {
+        current += char;
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current ??= "";
+    } else if (/\s/u.test(char)) {
+      if (current !== null) {
+        args.push(current);
+        current = null;
+      }
+    } else if (char === "\\" && next !== undefined) {
+      current = (current ?? "") + next;
+      i += 1;
+    } else {
+      current = (current ?? "") + char;
+    }
+  }
+  if (quote) {
+    throw new Error(`The command has a ${quote} that is not closed.`);
+  }
+  if (current !== null) {
+    args.push(current);
+  }
+  return args;
+}

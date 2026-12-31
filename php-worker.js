@@ -3,6 +3,10 @@ import {
   loadPlaygroundConfig,
 } from "./src/shared/config.js";
 import {
+  parseOccCommandList,
+  resolveOccCommand,
+} from "./src/shared/occ-commands.js";
+import {
   createPhpBridgeChannel,
   createShellChannel,
   escapeHtml,
@@ -15,6 +19,7 @@ import {
   PLAYGROUND_DB_PATH,
   startCoreArchivePrefetch,
 } from "./src/runtime/bootstrap.js";
+import { buildOccScript } from "./src/runtime/install-script.js";
 import { createPhpRuntime } from "./src/runtime/php-loader.js";
 import {
   bootAfterUnreplayedCrash,
@@ -46,6 +51,8 @@ const MIN_REQUESTS_BEFORE_RESTART = 10;
 // full Nextcloud reboot is expensive. This is a hint for long-lived tabs, not an
 // automatic restart threshold.
 const RUNTIME_HIGH_WATERMARK_REQUESTS = 1500;
+// The console command that waits or runs: { id, cancelled }.
+let activeOcc = null;
 let requestCount = 0;
 let reactiveRestartCount = 0;
 
@@ -129,6 +136,23 @@ function resetRuntime(reason) {
   });
 
   return null;
+}
+
+// Save what can be saved of a crashed runtime and drop it. Returns what
+// resetRuntime() does.
+async function rotateAfterCrash(error) {
+  try {
+    const currentState = await runtimeStatePromise;
+    if (currentState?.php?._php) {
+      await snapshot.hydrate(currentState.php, PLAYGROUND_DB_PATH);
+    }
+  } catch (hydrateErr) {
+    postShell({
+      kind: "error",
+      detail: `[runtime] snapshot hydration failed: ${hydrateErr.message}`,
+    });
+  }
+  return resetRuntime(`fatal WASM error: ${error.message}`);
 }
 
 async function getRuntimeState() {
@@ -363,19 +387,7 @@ function installBridgeListener() {
         }
 
         // --- Fatal WASM error path ---
-        try {
-          const currentState = await runtimeStatePromise;
-          if (currentState?.php?._php) {
-            await snapshot.hydrate(currentState.php, PLAYGROUND_DB_PATH);
-          }
-        } catch (hydrateErr) {
-          postShell({
-            kind: "error",
-            detail: `[runtime] snapshot hydration failed: ${hydrateErr.message}`,
-          });
-        }
-
-        const declined = resetRuntime(`fatal WASM error: ${error.message}`);
+        const declined = await rotateAfterCrash(error);
         const didReset = declined === null;
         const canReplay = isSafeToReplay(data.request);
 
@@ -479,6 +491,122 @@ async function flushPersistenceForShell() {
   postShell({ kind: "persistence-flushed", detail });
 }
 
+// Run a line typed in the console and answer once with "occ-result". Nothing
+// here may log the command or its output: they can contain passwords.
+async function runOcc({ id, command }) {
+  const reply = (result) =>
+    postShell({
+      kind: "occ-result",
+      id,
+      stdout: "",
+      stderr: "",
+      exitCode: null,
+      blocked: false,
+      changed: false,
+      durationMs: 0,
+      ...result,
+    });
+
+  const resolved = resolveOccCommand(command);
+  if (resolved.result) {
+    reply(resolved.result);
+    return;
+  }
+  if (activeOcc) {
+    reply({ stderr: "Another command is still running." });
+    return;
+  }
+
+  const job = { id, cancelled: false };
+  activeOcc = job;
+  const finish = (result) => {
+    activeOcc = null;
+    reply(result);
+  };
+  await enqueueOcc(async () => {
+    const { php } = await getRuntimeState();
+    // The shell gives up on a command when the runtime restarts before it.
+    if (job.cancelled) {
+      finish({ stderr: "Cancelled." });
+      return;
+    }
+    const startedAt = performance.now();
+    const result = await executeOcc(php, resolved.argv, resolved.env);
+    const changed = resolved.access === "write" && result.exitCode === 0;
+    finish({
+      ...result,
+      changed,
+      durationMs: Math.round(performance.now() - startedAt),
+    });
+    if (changed && resolved.argv[1].startsWith("app:")) {
+      // Apps add commands of their own.
+      await postOccCommands(php);
+    }
+  }, finish);
+}
+
+async function listOccCommands() {
+  await enqueueOcc(async () => {
+    const { php } = await getRuntimeState();
+    await postOccCommands(php);
+  });
+}
+
+// Take a turn in the request queue, so that no page runs at the same time. A
+// failure must not break the queue, and a crash starts a new runtime.
+function enqueueOcc(task, onError = () => {}) {
+  const turn = requestQueue.then(async () => {
+    try {
+      await task();
+    } catch (error) {
+      onError({
+        stderr: `The command could not run: ${error?.message || error}`,
+      });
+      if (
+        isFatalWasmError(error) &&
+        (await rotateAfterCrash(error)) === null
+      ) {
+        await getRuntimeState();
+      }
+    }
+  });
+  requestQueue = turn.catch((error) => {
+    postShell({
+      kind: "error",
+      detail: `Runtime recovery failed: ${formatErrorDetail(error)}`,
+    });
+  });
+  return requestQueue;
+}
+
+async function executeOcc(php, argv, env) {
+  let response;
+  try {
+    response = await php.run(buildOccScript(argv, env));
+  } catch (error) {
+    // php.run() also throws when the exit code is not 0.
+    if (!error?.response) {
+      throw error;
+    }
+    response = error.response;
+  }
+  return {
+    stdout: response.text || "",
+    // Without the entries of the Nextcloud log, which php-wasm also sends here.
+    stderr: (response.errors || "").replace(
+      /\[nextcloud\]\[[^\]]*\]\[\d\] \{.*(?:\n|$)/gu,
+      "",
+    ),
+    exitCode: response.exitCode ?? 0,
+  };
+}
+
+async function postOccCommands(php) {
+  const { argv, env } = resolveOccCommand("list --format=json");
+  const { stdout } = await executeOcc(php, argv, env);
+  postShell({ kind: "occ-commands", commands: parseOccCommandList(stdout) });
+}
+
 function installMessageListener() {
   self.addEventListener("message", (event) => {
     const data = event.data;
@@ -490,6 +618,23 @@ function installMessageListener() {
 
     if (data?.kind === "flush-persistence") {
       void flushPersistenceForShell();
+      return;
+    }
+
+    if (data?.kind === "run-occ") {
+      void runOcc(data);
+      return;
+    }
+
+    if (data?.kind === "cancel-occ") {
+      if (activeOcc?.id === data.id) {
+        activeOcc.cancelled = true;
+      }
+      return;
+    }
+
+    if (data?.kind === "list-occ") {
+      void listOccCommands();
       return;
     }
 

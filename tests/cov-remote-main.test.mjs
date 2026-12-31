@@ -438,12 +438,18 @@ test("remote host answers shell commands from its own origin only", async () => 
 
   shellMessage(remote, { kind: "capture-phpinfo" });
   shellMessage(remote, { kind: "flush-persistence" });
+  shellMessage(remote, { kind: "run-occ", id: "o1", command: "status", x: 1 });
+  shellMessage(remote, { kind: "cancel-occ", id: "o1" });
+  shellMessage(remote, { kind: "list-occ" });
   shellMessage(remote, { kind: "unknown" });
   shellMessage(remote, null);
-  assert.deepEqual(
-    worker.messages.slice(1).map((message) => message.kind),
-    ["capture-phpinfo", "flush-persistence"],
-  );
+  assert.deepEqual(worker.messages.slice(1), [
+    { kind: "capture-phpinfo" },
+    { kind: "flush-persistence" },
+    { kind: "run-occ", id: "o1", command: "status" },
+    { kind: "cancel-occ", id: "o1" },
+    { kind: "list-occ" },
+  ]);
 });
 
 test("remote host reports iframe loads as ready + navigation, unscoping the path", async () => {

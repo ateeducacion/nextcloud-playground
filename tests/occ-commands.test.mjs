@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  parseCommandLine,
+  parseOccCommandList,
+  resolveOccCommand,
+} from "../src/shared/occ-commands.js";
+
+const FIXED = ["--no-warnings", "--no-ansi", "--no-interaction"];
+
+describe("parseCommandLine", () => {
+  it("splits at spaces and keeps what is quoted or escaped together", () => {
+    for (const [line, expected] of [
+      ["", []],
+      ["  user:list \t --json\n", ["user:list", "--json"]],
+      ['user:add "My site"', ["user:add", "My site"]],
+      ["user:add 'My \"best\" site'", ["user:add", 'My "best" site']],
+      ["user:add My\\ site", ["user:add", "My site"]],
+      ['a "b \\"c\\" \\\\ \\n"', ["a", 'b "c" \\ \\n']],
+      ["a 'b\\'", ["a", "b\\"]],
+      ["a \"\" ''", ["a", "", ""]],
+      ["--slug=\"a b\"'c'd", ["--slug=a bcd"]],
+      ["a \\", ["a", "\\"]],
+    ]) {
+      assert.deepEqual(parseCommandLine(line), expected, line);
+    }
+  });
+
+  it("treats shell syntax as plain text", () => {
+    assert.deepEqual(parseCommandLine("a | b; $(c) > d `e` $HOME *"), [
+      "a",
+      "|",
+      "b;",
+      "$(c)",
+      ">",
+      "d",
+      "`e`",
+      "$HOME",
+      "*",
+    ]);
+  });
+
+  it("rejects quotes that are not closed, and NUL", () => {
+    assert.throws(() => parseCommandLine('user:add "My'), /" that is not/);
+    assert.throws(() => parseCommandLine("user:add 'My"), /' that is not/);
+    assert.throws(() => parseCommandLine("user:list --\0"), /not allowed/);
+  });
+});
+
+describe("resolveOccCommand", () => {
+  it("puts the fixed options before what the user typed", () => {
+    for (const line of [
+      "user:info ana --output=json",
+      "occ user:info ana --output=json",
+      "./occ user:info ana --output=json",
+      "php occ user:info ana --output=json",
+    ]) {
+      assert.deepEqual(resolveOccCommand(line), {
+        access: "read",
+        argv: ["occ", "user:info", ...FIXED, "ana", "--output=json"],
+        env: {},
+      });
+    }
+    assert.deepEqual(resolveOccCommand("group:add -- -x").argv, [
+      "occ",
+      "group:add",
+      ...FIXED,
+      "--",
+      "-x",
+    ]);
+  });
+
+  it("lists the commands when there is none", () => {
+    for (const line of ["", "occ", "php occ"]) {
+      assert.equal(resolveOccCommand(line).argv[1], "list");
+    }
+  });
+
+  it("takes a password from OC_PASS, and no other variable", () => {
+    const { access, argv, env } = resolveOccCommand(
+      "OC_PASS='a $b=c' php occ user:add --password-from-env ana",
+    );
+    assert.equal(access, "write");
+    assert.deepEqual(env, { OC_PASS: "a $b=c" });
+    assert.deepEqual(argv.slice(-2), ["--password-from-env", "ana"]);
+    assert.equal(resolveOccCommand("PATH=/ status").result.blocked, true);
+  });
+
+  it("does not run what is blocked or not listed, and says why", () => {
+    for (const [line, reason] of [
+      ["app:install calendar", /^app:install changes the folder/],
+      ["background-job:worker", /does not end/],
+      ["db:convert-type", /needs a database server/],
+      // occ would complete an abbreviation, past the policy.
+      ["app:inst calendar", /has not been checked/],
+      ["constructor", /has not been checked/],
+      ["--version", /has not been checked/],
+      ["USER:LIST", /has not been checked/],
+    ]) {
+      const { argv, result } = resolveOccCommand(line);
+      assert.equal(argv, undefined, line);
+      assert.equal(result.blocked, true, line);
+      assert.equal(result.exitCode, null, line);
+      assert.match(result.stderr, reason, line);
+    }
+  });
+
+  it("reports quotes that are not closed as an error of the user", () => {
+    const { result } = resolveOccCommand('group:add "x');
+    assert.equal(result.blocked, undefined);
+    assert.match(result.stderr, /not closed/);
+  });
+});
+
+describe("parseOccCommandList", () => {
+  it("marks the commands of the site, those that run first", () => {
+    const commands = [
+      { name: "_complete", description: "" },
+      { name: "completion", description: "" },
+      { name: "app:install", description: "install an app" },
+      { name: "app:enable", description: "enable an app", usage: [] },
+      { name: "app:list", description: "List apps" },
+      { name: "myapp:hello", description: "Hello" },
+    ];
+    assert.deepEqual(parseOccCommandList(JSON.stringify({ commands })), [
+      { name: "app:list", description: "List apps", access: "read" },
+      { name: "app:enable", description: "enable an app", access: "write" },
+      { name: "app:install", description: "install an app", access: "blocked" },
+      { name: "myapp:hello", description: "Hello", access: "blocked" },
+    ]);
+  });
+
+  it("gives no suggestions when occ does not answer with JSON", () => {
+    assert.deepEqual(parseOccCommandList("Fatal error"), []);
+  });
+});

@@ -40,6 +40,7 @@ jobs:
           node --check src/shared/paths.js
           node --check src/shared/storage.js
           node --check src/shared/protocol.js
+          node --check src/shared/occ-commands.js
           node --check src/runtime/bootstrap.js
           node --check src/runtime/bootstrap-paths.js
           node --check src/runtime/blueprint-steps.js
@@ -53,6 +54,7 @@ jobs:
           node --check src/runtime/vfs.js
           node --check src/remote/main.js
           node --check src/shell/main.js
+          node --check src/shell/occ-console.js
           node --check lib/nextcloud-loader.js
           node --check lib/streaming-tar-extract.js
           node --check scripts/lib/tar-ustar.mjs

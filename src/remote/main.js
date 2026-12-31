@@ -280,6 +280,22 @@ function bindShellCommands(scopeId, runtimeId) {
       phpWorker.postMessage({ kind: "flush-persistence" });
       return;
     }
+
+    if (message?.kind === "run-occ" && phpWorker) {
+      const { id, command } = message;
+      phpWorker.postMessage({ kind: "run-occ", id, command });
+      return;
+    }
+
+    if (message?.kind === "cancel-occ" && phpWorker) {
+      phpWorker.postMessage({ kind: "cancel-occ", id: message.id });
+      return;
+    }
+
+    if (message?.kind === "list-occ" && phpWorker) {
+      phpWorker.postMessage({ kind: "list-occ" });
+      return;
+    }
   });
 }
 

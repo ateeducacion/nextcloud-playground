@@ -39,6 +39,7 @@ import {
   saveSessionState,
 } from "../shared/storage.js";
 import { initBlueprintEditor } from "./blueprint-editor.js";
+import { initOccConsole } from "./occ-console.js";
 
 const els = {
   addressForm: document.querySelector("#address-form"),
@@ -97,6 +98,11 @@ const blueprintEditor = initBlueprintEditor(
   },
   { getConfig: () => config },
 );
+
+const occConsole = initOccConsole({
+  postToRemote,
+  reloadSite: reloadSitePage,
+});
 
 let currentRuntimeId;
 let currentPath = "/";
@@ -254,6 +260,8 @@ function reportServiceWorkerFailure(error) {
 }
 
 async function updateFrame() {
+  occConsole.setReady(false);
+
   if (!serviceWorkerReady) {
     serviceWorkerReady = ensureRuntimeServiceWorker();
   }
@@ -315,6 +323,15 @@ function navigateWithinRuntime(path) {
   }
 
   void updateFrame();
+}
+
+// Load the page of the site again, with a GET. Without the hash: a URL that
+// only adds one would scroll instead of loading.
+function reloadSitePage() {
+  return postToRemote({
+    kind: "navigate-site",
+    path: currentPath.split("#")[0],
+  });
 }
 
 function setPhpInfoContent(html = "") {
@@ -397,6 +414,11 @@ function setActivePanel(panel) {
 }
 
 function toggleSidePanel() {
+  // On phones the console covers the panel: closing it is enough if it is open.
+  const covered = occConsole.closeOnPhone();
+  if (covered && !els.sidePanel.classList.contains("is-collapsed")) {
+    return;
+  }
   const collapsed = els.sidePanel.classList.toggle("is-collapsed");
   els.workspace.classList.toggle("is-panel-collapsed", collapsed);
   els.panelToggle.setAttribute("aria-expanded", String(!collapsed));
@@ -477,6 +499,7 @@ function bindShellChannel() {
     switch (message.kind) {
       case "progress":
         setUiLocked(true);
+        occConsole.setReady(false);
         appendLog(`${message.title}: ${message.detail}`);
         break;
       case "ready": {
@@ -489,6 +512,7 @@ function bindShellChannel() {
         const wasBooted = remoteFrameBooted;
         remoteFrameBooted = true;
         setUiLocked(false);
+        occConsole.setReady(true);
         const nextPath = message.path || currentPath;
         if (wasBooted) {
           recordBackEntry(currentPath, nextPath);
@@ -548,6 +572,10 @@ function bindShellChannel() {
         appendLog(message.detail || "Persistence journal flushed.");
         pendingPersistenceFlush?.();
         pendingPersistenceFlush = null;
+        break;
+      case "occ-commands":
+      case "occ-result":
+        occConsole.handleMessage(message);
         break;
       case "trace":
         appendLog(message.detail || "[trace]");
