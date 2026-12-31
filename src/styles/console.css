@@ -413,6 +413,10 @@
     content: "writes" / "";
   }
 
+  [data-access="app"] > .console__suggestion-tag::after {
+    content: "unchecked" / "";
+  }
+
   [data-access="blocked"] > .console__suggestion-tag::after {
     content: "blocked" / "";
   }

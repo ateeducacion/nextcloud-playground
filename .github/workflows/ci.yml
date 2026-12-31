@@ -45,6 +45,7 @@ jobs:
           node --check src/runtime/bootstrap-paths.js
           node --check src/runtime/blueprint-steps.js
           node --check src/runtime/install-script.js
+          node --check src/runtime/app-commands-script.js
           node --check src/runtime/php-prepend.js
           node --check src/runtime/crash-recovery.js
           node --check src/runtime/fs-persistence.js
