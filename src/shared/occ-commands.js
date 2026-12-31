@@ -37,7 +37,6 @@ const READ_COMMANDS = new Set([
   "user:info",
   "user:lastseen",
   "user:list",
-  "user:profile",
   "user:report",
   "webhook_listeners:list",
   "workflows:list",
@@ -97,6 +96,7 @@ const WRITE_COMMANDS = new Set([
   "user:delete",
   "user:disable",
   "user:enable",
+  "user:profile",
   "user:resetpassword",
   "user:setting",
   "versions:cleanup",
@@ -174,6 +174,16 @@ export function resolveOccCommand(line) {
       },
     };
   }
+  if (name === "files:get" && hasOutputFile(rest)) {
+    return {
+      result: {
+        stderr:
+          "files:get only shows a file here. Use files:copy to make a copy.",
+        exitCode: null,
+        blocked: true,
+      },
+    };
+  }
   return { access, argv: ["occ", name, ...FIXED_OPTIONS, ...rest], env };
 }
 
@@ -195,6 +205,18 @@ export function parseOccCommandList(json) {
       access: getOccCommandAccess(name),
     }))
     .sort((a, b) => order[a.access] - order[b.access]);
+}
+
+// The second argument of files:get is a file of the server to write to, and
+// "-" is the output. None of its options takes a value.
+function hasOutputFile(args) {
+  const end = args.indexOf("--");
+  const isValue = (arg) => arg === "-" || !arg.startsWith("-");
+  const values =
+    end === -1
+      ? args.filter(isValue)
+      : [...args.slice(0, end).filter(isValue), ...args.slice(end + 1)];
+  return values.length > 1 && values[1] !== "-";
 }
 
 function getOccCommandAccess(name) {

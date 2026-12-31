@@ -54,6 +54,9 @@ const RUNTIME_HIGH_WATERMARK_REQUESTS = 1500;
 // The console command that waits or runs: { id, cancelled }.
 let activeOcc = null;
 let requestCount = 0;
+// Commands that ended since the last restart. Apart from the pages, which have
+// a warning at an exact count.
+let occCount = 0;
 let reactiveRestartCount = 0;
 
 let snapshot = null;
@@ -115,7 +118,7 @@ function resetRuntime(reason) {
     return "Runtime restart limit reached.";
   }
 
-  if (requestCount < MIN_REQUESTS_BEFORE_RESTART) {
+  if (requestCount + occCount < MIN_REQUESTS_BEFORE_RESTART) {
     postShell({
       kind: "error",
       detail: `[runtime] crash after only ${requestCount} requests (minimum ${MIN_REQUESTS_BEFORE_RESTART}), likely a fundamental bug — not restarting. Reason: ${reason}`,
@@ -125,6 +128,7 @@ function resetRuntime(reason) {
 
   reactiveRestartCount += 1;
   requestCount = 0;
+  occCount = 0;
   runtimeStatePromise = null;
   readyState = null;
 
@@ -520,6 +524,10 @@ async function runOcc({ id, command }) {
   const job = { id, cancelled: false };
   activeOcc = job;
   const finish = (result) => {
+    // Already answered: what failed is the list of commands after it.
+    if (activeOcc !== job) {
+      return;
+    }
     activeOcc = null;
     reply(result);
   };
@@ -590,6 +598,7 @@ async function executeOcc(php, argv, env) {
     }
     response = error.response;
   }
+  occCount += 1;
   return {
     stdout: response.text || "",
     // Without the entries of the Nextcloud log, which php-wasm also sends here.

@@ -98,6 +98,29 @@ it("lists the commands, again after a change of the apps", async () => {
   assert.equal(lists().length, 2);
 });
 
+it("answers once when the new list of commands fails", async () => {
+  let failList;
+  run = (script) =>
+    script.includes('"list"')
+      ? new Promise((_resolve, reject) => {
+          failList = () => reject(new Error("list failed"));
+        })
+      : succeed();
+  const first = start("app:enable activity");
+  await resultOf(first);
+  await until(() => failList, "command list");
+  // This one waits in the queue, and can still be cancelled.
+  const second = start("group:add g");
+  failList();
+  await tick();
+  env.selfMessage({ kind: "cancel-occ", id: second });
+  const answers = env.shell.filter(
+    (m) => m.kind === "occ-result" && m.id === first,
+  );
+  assert.equal(answers.length, 1);
+  await resultOf(second);
+});
+
 it("runs one command at a time, in the request queue", async () => {
   let release;
   run = () =>
@@ -147,6 +170,19 @@ it("starts a new runtime when a command crashes PHP", async () => {
   assert.equal((await occ("status")).exitCode, 0);
   assert.equal(env.createCalls.length, runtimes + 1);
   assert.equal((await env.fetch({ url: "http://localhost/" })).status, 200);
+});
+
+it("counts commands as signs of a healthy runtime", async () => {
+  // Only one page since the last restart, but ten commands.
+  for (let i = 0; i < 10; i += 1) await occ("status");
+  const runtimes = env.createCalls.length;
+  run = async () => {
+    throw fatal();
+  };
+  await occ("status");
+  run = succeed;
+  assert.equal((await occ("status")).exitCode, 0);
+  assert.equal(env.createCalls.length, runtimes + 1);
 });
 
 it("keeps the queue usable when the new runtime does not start", async () => {

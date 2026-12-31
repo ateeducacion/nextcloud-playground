@@ -105,6 +105,29 @@ describe("resolveOccCommand", () => {
     }
   });
 
+  it("does not let files:get write to a file", () => {
+    for (const line of [
+      "files:get a.txt",
+      "files:get a.txt -",
+      "files:get -- a.txt -",
+    ]) {
+      assert.equal(resolveOccCommand(line).access, "read", line);
+    }
+    for (const line of [
+      "files:get a.txt copy.txt",
+      "files:get --quiet a.txt copy.txt",
+      "files:get a.txt -- copy.txt",
+      "files:get -- a.txt -copy.txt",
+    ]) {
+      const { result } = resolveOccCommand(line);
+      assert.match(result?.stderr ?? "", /only shows a file/, line);
+    }
+  });
+
+  it("counts user:profile as a change, because it can edit", () => {
+    assert.equal(resolveOccCommand("user:profile ana").access, "write");
+  });
+
   it("reports quotes that are not closed as an error of the user", () => {
     const { result } = resolveOccCommand('group:add "x');
     assert.equal(result.blocked, undefined);
