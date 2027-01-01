@@ -90,6 +90,24 @@ it("runs the commands of the apps of the blueprint, and no other", async () => {
   assert.equal(ran.length, 1);
 });
 
+it("does not run a command cancelled while its app is looked up", async () => {
+  let release;
+  run = () =>
+    new Promise((resolve) => {
+      release = () => resolve({ text: '["myapp:hello"]' });
+    });
+  const before = scripts.length;
+  const id = start("myapp:hello");
+  await until(() => release, "lookup");
+  env.selfMessage({ kind: "cancel-occ", id });
+  run = succeed;
+  release();
+  assert.equal((await resultOf(id)).stderr, "Cancelled.");
+  await occ("status");
+  // The lookup and "status", but not the cancelled command.
+  assert.equal(scripts.length, before + 2);
+});
+
 it("leaves the entries of the Nextcloud log out", async () => {
   const entry = '[nextcloud][no app in context][2] {"message":"x"}';
   run = async () => ({

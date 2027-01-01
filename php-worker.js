@@ -540,16 +540,16 @@ async function runOcc({ id, command }) {
   activeOcc = job;
   await enqueueOcc(async () => {
     const { php } = await getConsoleRuntimeState();
-    // The shell gives up on a command when the runtime restarts before it.
-    if (activeOcc !== job) {
-      return;
-    }
     const [, name] = resolved.argv;
     if (
       resolved.access === "app" &&
       !(await listAppCommands(php)).has(name)
     ) {
       finish(buildBlockedResult(name));
+      return;
+    }
+    // Cancelled while it waited: the shell gives up when the runtime restarts.
+    if (activeOcc !== job) {
       return;
     }
     const startedAt = performance.now();
