@@ -234,7 +234,10 @@ function navigateFrame(scopeId, runtimeId, path) {
 function getFramePath(scopeId, runtimeId) {
   try {
     const href = frameEl.contentWindow?.location?.href;
-    return href ? extractUnscopedPath(href, scopeId, runtimeId) : activePath;
+    // Until the first page answers, the frame is still at about:blank.
+    return href?.startsWith("http")
+      ? extractUnscopedPath(href, scopeId, runtimeId)
+      : activePath;
   } catch {
     // Another origin.
     return activePath;

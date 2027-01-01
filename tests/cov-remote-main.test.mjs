@@ -440,6 +440,15 @@ test("remote host answers shell commands from its own origin only", async () => 
     `${ORIGIN}/app/playground/s1/php82/apps/files?dir=/A`,
   );
 
+  // The first page has not answered yet.
+  contentWindow.location.href = "about:blank";
+  shellMessage(remote, { kind: "navigate-site", path: "/apps/photos" });
+  shellMessage(remote, { kind: "reload-site" });
+  assert.equal(
+    contentWindow.location.href,
+    `${ORIGIN}/app/playground/s1/php82/apps/photos`,
+  );
+
   // refresh-site is gone: a reload could resubmit a page rendered from a POST.
   shellMessage(remote, { kind: "refresh-site" });
   assert.equal(contentWindow.location.reloaded, 0);
