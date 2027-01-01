@@ -181,6 +181,16 @@ export function resolveOccCommand(line) {
       },
     };
   }
+  if (name === "files:delete" && !hasFlag(rest, "force", "help")) {
+    return {
+      result: {
+        stderr:
+          "files:delete asks before it deletes, and the console cannot answer. Add --force to delete without the question.",
+        exitCode: null,
+        blocked: true,
+      },
+    };
+  }
   return { access, argv: ["occ", name, ...FIXED_OPTIONS, ...rest], env };
 }
 
@@ -200,6 +210,44 @@ export function parseAppCommands(json) {
   } catch {
     return new Set();
   }
+}
+
+// A browser takes seconds to lay out more than this.
+const MAX_OUTPUT = 200_000;
+
+/** Change the result of a command into what the console can show. */
+export function adaptOccResult(name, result) {
+  const { stdout, stderr, exitCode } = result;
+  const withNote = (note, rest) => ({
+    ...result,
+    stderr: [stderr.trimEnd(), note].filter(Boolean).join("\n"),
+    ...rest,
+  });
+  const shown = stdout.slice(0, MAX_OUTPUT);
+  // U+FFFD: bytes that are not UTF-8.
+  if (name === "files:get" && /[\0\uFFFD]/u.test(shown)) {
+    return withNote("This file is not text, so it is not shown here.", {
+      stdout: "",
+    });
+  }
+  if (shown.length < stdout.length) {
+    return withNote(
+      `Only the first ${MAX_OUTPUT} of ${stdout.length} characters are shown.`,
+      { stdout: shown },
+    );
+  }
+  // They ask before they overwrite, and without an answer they end in silence.
+  if (
+    (name === "files:copy" || name === "files:move") &&
+    exitCode !== 0 &&
+    !stderr.trim() &&
+    /^(?:Warning|$)/u.test(stdout.trim())
+  ) {
+    return withNote(
+      "Nothing was changed: the target already exists. Add --force to overwrite it.",
+    );
+  }
+  return result;
 }
 
 /**
@@ -235,6 +283,19 @@ function hasOutputFile(args) {
       ? args.filter(isValue)
       : [...args.slice(0, end).filter(isValue), ...args.slice(end + 1)];
   return values.length > 1 && values[1] !== "-";
+}
+
+// Whether an option is there: whole, abbreviated or as a letter, as in "-vf".
+function hasFlag(args, ...names) {
+  const end = args.indexOf("--");
+  const options = end === -1 ? args : args.slice(0, end);
+  return options.some((arg) =>
+    names.some((name) =>
+      arg.startsWith("--")
+        ? arg.length > 2 && `--${name}`.startsWith(arg)
+        : arg.startsWith("-") && arg.includes(name[0]),
+    ),
+  );
 }
 
 function getOccCommandAccess(name) {

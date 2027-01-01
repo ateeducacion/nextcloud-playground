@@ -231,6 +231,24 @@ describe("console keyboard", () => {
     );
   });
 
+  it("keeps the line being typed when the arrows leave it", () => {
+    const c = open();
+    c.type("group:add Draft");
+    c.key("ArrowUp");
+    c.key("ArrowDown");
+    assert.equal(c.input.value, "group:add Draft");
+    c.answer(c.run("user:list").id);
+    c.type("group:add Draft");
+    const seen = ["ArrowDown", "ArrowUp", "ArrowUp", "ArrowDown"];
+    assert.deepEqual(
+      seen.map((key) => {
+        c.key(key);
+        return c.input.value;
+      }),
+      ["group:add Draft", "user:list", "user:list", "group:add Draft"],
+    );
+  });
+
   it("opens and closes with Ctrl + backtick, and returns the focus", () => {
     const c = open();
     const dock = c.$("#console");

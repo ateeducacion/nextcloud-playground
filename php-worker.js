@@ -3,6 +3,7 @@ import {
   loadPlaygroundConfig,
 } from "./src/shared/config.js";
 import {
+  adaptOccResult,
   buildBlockedResult,
   parseAppCommands,
   parseOccCommandList,
@@ -111,8 +112,10 @@ function buildLoadingResponse(message, status = 503) {
   );
 }
 
-// Returns null after restarting, or the user-facing reason it declined.
-function resetRuntime(reason) {
+// Returns null after restarting, or the user-facing reason it declined. `force`
+// skips the minimum of requests: a command that the user typed does not run
+// again by itself, so it cannot start a loop.
+function resetRuntime(reason, force = false) {
   if (reactiveRestartCount >= MAX_REACTIVE_RESTARTS) {
     postShell({
       kind: "error",
@@ -121,7 +124,7 @@ function resetRuntime(reason) {
     return "Runtime restart limit reached.";
   }
 
-  if (requestCount + occCount < MIN_REQUESTS_BEFORE_RESTART) {
+  if (!force && requestCount + occCount < MIN_REQUESTS_BEFORE_RESTART) {
     postShell({
       kind: "error",
       detail: `[runtime] crash after only ${requestCount} requests (minimum ${MIN_REQUESTS_BEFORE_RESTART}), likely a fundamental bug — not restarting. Reason: ${reason}`,
@@ -147,7 +150,7 @@ function resetRuntime(reason) {
 
 // Save what can be saved of a crashed runtime and drop it. Returns what
 // resetRuntime() does.
-async function rotateAfterCrash(error) {
+async function rotateAfterCrash(error, force) {
   try {
     const currentState = await runtimeStatePromise;
     if (currentState?.php?._php) {
@@ -159,7 +162,7 @@ async function rotateAfterCrash(error) {
       detail: `[runtime] snapshot hydration failed: ${hydrateErr.message}`,
     });
   }
-  return resetRuntime(`fatal WASM error: ${error.message}`);
+  return resetRuntime(`fatal WASM error: ${error.message}`, force);
 }
 
 async function getRuntimeState() {
@@ -524,21 +527,21 @@ async function runOcc({ id, command }) {
     return;
   }
 
-  const job = { id, cancelled: false };
-  activeOcc = job;
   const finish = (result) => {
-    // Already answered: what failed is the list of commands after it.
+    // Already answered: it was cancelled, or what failed is the list of
+    // commands after it.
     if (activeOcc !== job) {
       return;
     }
     activeOcc = null;
     reply(result);
   };
+  const job = { id, finish };
+  activeOcc = job;
   await enqueueOcc(async () => {
-    const { php } = await getRuntimeState();
+    const { php } = await getConsoleRuntimeState();
     // The shell gives up on a command when the runtime restarts before it.
-    if (job.cancelled) {
-      finish({ stderr: "Cancelled." });
+    if (activeOcc !== job) {
       return;
     }
     const [, name] = resolved.argv;
@@ -553,7 +556,7 @@ async function runOcc({ id, command }) {
     const result = await executeOcc(php, resolved.argv, resolved.env);
     const changed = resolved.access !== "read" && result.exitCode === 0;
     finish({
-      ...result,
+      ...adaptOccResult(resolved.argv[1], result),
       changed,
       durationMs: Math.round(performance.now() - startedAt),
     });
@@ -566,24 +569,36 @@ async function runOcc({ id, command }) {
 
 async function listOccCommands() {
   await enqueueOcc(async () => {
-    const { php } = await getRuntimeState();
+    const { php } = await getConsoleRuntimeState();
     await postOccCommands(php);
   });
 }
 
+// The progress of a boot locks the shell until "ready" or "error", and only the
+// requests of a page report their errors.
+async function getConsoleRuntimeState() {
+  try {
+    return await getRuntimeState();
+  } catch (error) {
+    postShell({ kind: "error", detail: formatErrorDetail(error) });
+    throw error;
+  }
+}
+
 // Take a turn in the request queue, so that no page runs at the same time. A
-// failure must not break the queue, and a crash starts a new runtime.
-function enqueueOcc(task, onError = () => {}) {
+// failure must not break the queue, and a crash starts a new runtime. Without
+// `onError` it is the list, which the shell asks for after every start.
+function enqueueOcc(task, onError) {
   const turn = requestQueue.then(async () => {
     try {
       await task();
     } catch (error) {
-      onError({
+      onError?.({
         stderr: `The command could not run: ${error?.message || error}`,
       });
       if (
         isFatalWasmError(error) &&
-        (await rotateAfterCrash(error)) === null
+        (await rotateAfterCrash(error, Boolean(onError))) === null
       ) {
         await getRuntimeState();
       }
@@ -660,7 +675,7 @@ function installMessageListener() {
 
     if (data?.kind === "cancel-occ") {
       if (activeOcc?.id === data.id) {
-        activeOcc.cancelled = true;
+        activeOcc.finish({ stderr: "Cancelled." });
       }
       return;
     }

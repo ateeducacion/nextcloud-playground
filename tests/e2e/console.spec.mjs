@@ -61,6 +61,20 @@ test("runs occ against the open site and keeps what it changes", async ({
   const folder = app(page).getByText("Console test").first();
   await expect(folder).toBeVisible();
 
+  // The page stays in the folder that Files opened without loading.
+  await folder.click();
+  await expect(app(page).getByText("Documents")).toHaveCount(0);
+  await run(page, 'files:mkdir "admin/files/Console test/Inside"');
+  await expect(app(page).getByText("Inside").first()).toBeVisible();
+  await expect(app(page).getByText("Documents")).toHaveCount(0);
+
+  const inside = '"admin/files/Console test/Inside"';
+  await expect(await run(page, `files:delete ${inside}`)).toContainText(
+    "Add --force",
+  );
+  await run(page, `files:delete --force ${inside}`);
+  await expect(app(page).getByText("Inside")).toHaveCount(0);
+
   // Wait past the debounced journal flush, as the other persistence tests do.
   await page.waitForTimeout(2500);
   await page.reload({ waitUntil: "commit" });
