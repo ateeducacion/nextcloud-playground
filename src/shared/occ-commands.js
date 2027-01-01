@@ -305,7 +305,7 @@ function getOccCommandAccess(name) {
   if (WRITE_COMMANDS.has(name)) {
     return "write";
   }
-  const isName = /^[\w:-]+$/u.test(name) && !name.startsWith("-");
+  const isName = /^[\w.:-]+$/u.test(name) && !name.startsWith("-");
   return isName && !BLOCKED_COMMANDS.has(name) ? "app" : "blocked";
 }
 

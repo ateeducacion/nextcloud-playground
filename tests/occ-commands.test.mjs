@@ -109,6 +109,7 @@ describe("resolveOccCommand", () => {
     // occ would complete the abbreviation, so only whole names may run.
     for (const name of [
       "myapp:hello",
+      "myapp.hello",
       "app:inst",
       "constructor",
       "USER:LIST",
