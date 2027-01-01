@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   adaptOccResult,
+  buildBlockedResult,
+  parseAppCommands,
   parseCommandLine,
   parseOccCommandList,
   resolveOccCommand,
@@ -92,11 +94,8 @@ describe("resolveOccCommand", () => {
       ["app:install calendar", /^app:install changes the folder/],
       ["background-job:worker", /does not end/],
       ["db:convert-type", /needs a database server/],
-      // occ would complete an abbreviation, past the policy.
-      ["app:inst calendar", /has not been checked/],
-      ["constructor", /has not been checked/],
       ["--version", /has not been checked/],
-      ["USER:LIST", /has not been checked/],
+      ["a|b", /has not been checked/],
     ]) {
       const { argv, result } = resolveOccCommand(line);
       assert.equal(argv, undefined, line);
@@ -104,6 +103,21 @@ describe("resolveOccCommand", () => {
       assert.equal(result.exitCode, null, line);
       assert.match(result.stderr, reason, line);
     }
+  });
+
+  it("leaves the check of any other name to the worker", () => {
+    // occ would complete the abbreviation, so only whole names may run.
+    for (const name of [
+      "myapp:hello",
+      "app:inst",
+      "constructor",
+      "USER:LIST",
+    ]) {
+      const { access, argv } = resolveOccCommand(`${name} x`);
+      assert.equal(access, "app", name);
+      assert.deepEqual(argv, ["occ", name, ...FIXED, "x"]);
+    }
+    assert.match(buildBlockedResult("app:inst").stderr, /not been checked/);
   });
 
   it("does not let files:get write to a file", () => {
@@ -203,17 +217,27 @@ describe("parseOccCommandList", () => {
       { name: "app:install", description: "install an app" },
       { name: "app:enable", description: "enable an app", usage: [] },
       { name: "app:list", description: "List apps" },
+      { name: "db:add-missing-columns", description: "Core" },
       { name: "myapp:hello", description: "Hello" },
     ];
-    assert.deepEqual(parseOccCommandList(JSON.stringify({ commands })), [
+    // An app cannot unblock a command by using its name.
+    const appCommands = parseAppCommands('["myapp:hello","app:install"]');
+    const json = JSON.stringify({ commands });
+    assert.deepEqual(parseOccCommandList(json, appCommands), [
       { name: "app:list", description: "List apps", access: "read" },
       { name: "app:enable", description: "enable an app", access: "write" },
+      { name: "myapp:hello", description: "Hello", access: "app" },
       { name: "app:install", description: "install an app", access: "blocked" },
-      { name: "myapp:hello", description: "Hello", access: "blocked" },
+      {
+        name: "db:add-missing-columns",
+        description: "Core",
+        access: "blocked",
+      },
     ]);
   });
 
   it("gives no suggestions when occ does not answer with JSON", () => {
     assert.deepEqual(parseOccCommandList("Fatal error"), []);
+    assert.equal(parseAppCommands("Fatal error").size, 0);
   });
 });

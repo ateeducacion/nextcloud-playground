@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+    <id>consoleprobe</id>
+    <name>Console Probe</name>
+    <summary>E2E fixture: an app with occ commands.</summary>
+    <description>E2E fixture: an app with occ commands.</description>
+    <version>1.0.0</version>
+    <licence>agpl</licence>
+    <author>Nextcloud Playground</author>
+    <namespace>ConsoleProbe</namespace>
+    <category>tools</category>
+    <dependencies>
+        <nextcloud min-version="30" max-version="99"/>
+    </dependencies>
+    <commands>
+        <command>OCA\ConsoleProbe\Command\Hello</command>
+        <command>OCA\ConsoleProbe\Command\Attributes</command>
+        <command>OCA\ConsoleProbe\Command\Missing</command>
+    </commands>
+</info>

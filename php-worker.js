@@ -4,6 +4,8 @@ import {
 } from "./src/shared/config.js";
 import {
   adaptOccResult,
+  buildBlockedResult,
+  parseAppCommands,
   parseOccCommandList,
   resolveOccCommand,
 } from "./src/shared/occ-commands.js";
@@ -20,6 +22,7 @@ import {
   PLAYGROUND_DB_PATH,
   startCoreArchivePrefetch,
 } from "./src/runtime/bootstrap.js";
+import { buildAppCommandsScript } from "./src/runtime/app-commands-script.js";
 import { buildOccScript } from "./src/runtime/install-script.js";
 import { createPhpRuntime } from "./src/runtime/php-loader.js";
 import {
@@ -541,15 +544,23 @@ async function runOcc({ id, command }) {
     if (activeOcc !== job) {
       return;
     }
+    const [, name] = resolved.argv;
+    if (
+      resolved.access === "app" &&
+      !(await listAppCommands(php)).has(name)
+    ) {
+      finish(buildBlockedResult(name));
+      return;
+    }
     const startedAt = performance.now();
     const result = await executeOcc(php, resolved.argv, resolved.env);
-    const changed = resolved.access === "write" && result.exitCode === 0;
+    const changed = resolved.access !== "read" && result.exitCode === 0;
     finish({
       ...adaptOccResult(resolved.argv[1], result),
       changed,
       durationMs: Math.round(performance.now() - startedAt),
     });
-    if (changed && resolved.argv[1].startsWith("app:")) {
+    if (changed && name.startsWith("app:")) {
       // Apps add commands of their own.
       await postOccCommands(php);
     }
@@ -602,10 +613,19 @@ function enqueueOcc(task, onError) {
   return requestQueue;
 }
 
-async function executeOcc(php, argv, env) {
+function executeOcc(php, argv, env) {
+  return executePhp(php, buildOccScript(argv, env));
+}
+
+async function listAppCommands(php) {
+  const { stdout } = await executePhp(php, buildAppCommandsScript());
+  return parseAppCommands(stdout);
+}
+
+async function executePhp(php, script) {
   let response;
   try {
-    response = await php.run(buildOccScript(argv, env));
+    response = await php.run(script);
   } catch (error) {
     // php.run() also throws when the exit code is not 0.
     if (!error?.response) {
@@ -628,7 +648,10 @@ async function executeOcc(php, argv, env) {
 async function postOccCommands(php) {
   const { argv, env } = resolveOccCommand("list --format=json");
   const { stdout } = await executeOcc(php, argv, env);
-  postShell({ kind: "occ-commands", commands: parseOccCommandList(stdout) });
+  postShell({
+    kind: "occ-commands",
+    commands: parseOccCommandList(stdout, await listAppCommands(php)),
+  });
 }
 
 function installMessageListener() {

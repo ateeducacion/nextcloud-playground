@@ -72,6 +72,24 @@ it("reports a failed command as a result, not as a crash", async () => {
   assert.equal(env.createCalls.length, 1);
 });
 
+it("runs the commands of the apps of the blueprint, and no other", async () => {
+  const ran = [];
+  run = async (script) => {
+    if (script.includes("isShipped")) return { text: '["myapp:hello"]' };
+    ran.push(script);
+    return succeed();
+  };
+  const hello = await occ("myapp:hello --name=x");
+  assert.equal(hello.stdout, "out");
+  // Nobody checked it, so it may have changed something.
+  assert.equal(hello.changed, true);
+  assert.equal(ran.length, 1);
+  const unknown = await occ("db:add-missing-columns");
+  assert.equal(unknown.blocked, true);
+  assert.match(unknown.stderr, /has not been checked/);
+  assert.equal(ran.length, 1);
+});
+
 it("leaves the entries of the Nextcloud log out", async () => {
   const entry = '[nextcloud][no app in context][2] {"message":"x"}';
   run = async () => ({

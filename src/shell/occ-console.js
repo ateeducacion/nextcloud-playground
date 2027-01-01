@@ -2,6 +2,7 @@ const MAX_SUGGESTIONS = 6;
 const ACCESS_LABELS = {
   read: "",
   write: "changes the site",
+  app: "app command, not checked",
   blocked: "not available here",
 };
 const $ = (selector) => document.querySelector(selector);

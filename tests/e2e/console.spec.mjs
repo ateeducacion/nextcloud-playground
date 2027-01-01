@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 test.describe.configure({ timeout: 180_000 });
@@ -140,4 +143,45 @@ test("leaves room for the site and works next to the side panel", async ({
     width: 390,
     height: 790,
   });
+});
+
+test("runs the commands of an app of the blueprint", async ({
+  page,
+  baseURL,
+}, info) => {
+  // One directory for each worker: two of them must not write the same ZIP.
+  const build = `dist/e2e/console-${info.project.name}-${info.workerIndex}`;
+  const repoPath = (path) =>
+    fileURLToPath(new URL(`../../${path}`, import.meta.url));
+  rmSync(repoPath(build), { recursive: true, force: true });
+  cpSync(
+    repoPath("tests/e2e/fixtures/consoleprobe"),
+    repoPath(`${build}/consoleprobe`),
+    { recursive: true },
+  );
+  execFileSync("zip", ["-qr", "consoleprobe.zip", "consoleprobe"], {
+    cwd: repoPath(build),
+  });
+  const url = new URL(`${build}/consoleprobe.zip`, baseURL).href;
+  const steps = [{ step: "installApp", appId: "consoleprobe", url }];
+  const payload = Buffer.from(JSON.stringify({ steps })).toString("base64url");
+  await page.goto(`/?blueprint=${payload}`);
+  await openConsole(page);
+
+  await page.locator("#console-input").pressSequentially("probe:");
+  await expect(page.locator(".console__suggestion").first()).toContainText(
+    "app command, not checked",
+  );
+  const hello = await run(page, "probe:hello 'a $b'");
+  await expect(hello.locator(".console__status")).toContainText("exit 0");
+  await expect(hello.locator("pre")).toHaveText("Hello, a $b");
+  await expect((await run(page, "probe:attribute")).locator("pre")).toHaveText(
+    "From an attribute",
+  );
+  // An abbreviation and an unchecked command of Nextcloud still do not run.
+  for (const command of ["probe:hel x", "db:add-missing-columns"]) {
+    await expect(await run(page, command)).toContainText("not run");
+  }
+  await run(page, "app:disable consoleprobe");
+  await expect(await run(page, "probe:hello x")).toContainText("not run");
 });

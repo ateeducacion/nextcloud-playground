@@ -141,6 +141,9 @@ const FIXED_OPTIONS = ["--no-warnings", "--no-ansi", "--no-interaction"];
 /**
  * Turn a typed line into a command to run or an answer that needs no PHP:
  * `{ access, argv, env }` or `{ result: { stderr, exitCode: null, blocked } }`.
+ *
+ * With the access "app", the name is not in this policy: it only runs if it
+ * belongs to an app of the blueprint, which the PHP worker has to check.
  */
 export function resolveOccCommand(line) {
   let args;
@@ -166,13 +169,7 @@ export function resolveOccCommand(line) {
   const [name = "list", ...rest] = args;
   const access = getOccCommandAccess(name);
   if (access === "blocked") {
-    return {
-      result: {
-        stderr: `${name} ${BLOCKED_COMMANDS.get(name) || UNLISTED}`,
-        exitCode: null,
-        blocked: true,
-      },
-    };
+    return { result: buildBlockedResult(name) };
   }
   if (name === "files:get" && hasOutputFile(rest)) {
     return {
@@ -195,6 +192,24 @@ export function resolveOccCommand(line) {
     };
   }
   return { access, argv: ["occ", name, ...FIXED_OPTIONS, ...rest], env };
+}
+
+/** The answer to a command that does not run. */
+export function buildBlockedResult(name) {
+  return {
+    stderr: `${name} ${BLOCKED_COMMANDS.get(name) || UNLISTED}`,
+    exitCode: null,
+    blocked: true,
+  };
+}
+
+/** The names that buildAppCommandsScript() prints. */
+export function parseAppCommands(json) {
+  try {
+    return new Set(JSON.parse(json));
+  } catch {
+    return new Set();
+  }
 }
 
 // A browser takes seconds to lay out more than this.
@@ -235,8 +250,11 @@ export function adaptOccResult(name, result) {
   return result;
 }
 
-/** The commands in the answer of `occ list --format=json`, for the shell. */
-export function parseOccCommandList(json) {
+/**
+ * The commands in the answer of `occ list --format=json`, for the shell.
+ * `appCommands` has the names of those of the apps of the blueprint.
+ */
+export function parseOccCommandList(json, appCommands = new Set()) {
   let commands;
   try {
     ({ commands } = JSON.parse(json));
@@ -244,14 +262,14 @@ export function parseOccCommandList(json) {
     // Without suggestions the console still works.
     return [];
   }
-  const order = { read: 0, write: 1, blocked: 2 };
+  const order = { read: 0, write: 1, app: 2, blocked: 3 };
   return commands
     .filter(({ name }) => !/^(?:_|completion$)/u.test(name))
-    .map(({ name, description }) => ({
-      name,
-      description,
-      access: getOccCommandAccess(name),
-    }))
+    .map(({ name, description }) => {
+      const access = getOccCommandAccess(name);
+      const runs = access !== "app" || appCommands.has(name);
+      return { name, description, access: runs ? access : "blocked" };
+    })
     .sort((a, b) => order[a.access] - order[b.access]);
 }
 
@@ -284,7 +302,11 @@ function getOccCommandAccess(name) {
   if (READ_COMMANDS.has(name)) {
     return "read";
   }
-  return WRITE_COMMANDS.has(name) ? "write" : "blocked";
+  if (WRITE_COMMANDS.has(name)) {
+    return "write";
+  }
+  const isName = /^[\w:-]+$/u.test(name) && !name.startsWith("-");
+  return isName && !BLOCKED_COMMANDS.has(name) ? "app" : "blocked";
 }
 
 /**

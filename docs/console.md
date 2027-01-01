@@ -30,9 +30,12 @@ OC_PASS='a password' occ user:add --password-from-env ana
   type of a value without asking, and other commands that need an answer fail.
 - The output is cut after 200,000 characters, and `files:get` only shows text.
 - A running command cannot be cancelled, and pages wait until it ends.
-- Some commands do not run, and say why. The rest of the commands that `occ`
-  lists, those of extra apps among them, have not been checked and do not run
-  either.
+- Some commands do not run, and say why. The rest of the commands that come with
+  Nextcloud have not been checked, and do not run either.
+- **The commands of the apps of the blueprint run**, marked as "not checked": they can
+  fail in the browser, and one that does not end blocks the pages until you reload.
+  They have to be in the `<commands>` of `appinfo/info.xml`. Those that an app
+  registers in the older `appinfo/register_command.php` do not run.
 - `app:enable` only works with the apps of the bundle or of the blueprint.
 
 ## How it works
@@ -42,6 +45,7 @@ OC_PASS='a password' occ user:add --password-from-env ana
 | Interface | `src/shell/occ-console.js`, `src/styles/console.css` |
 | Which commands run, and the parser of the typed line | `src/shared/occ-commands.js` |
 | Queue and result | `runOcc()` in `php-worker.js` |
+| Which commands belong to an app | `src/runtime/app-commands-script.js` |
 | The PHP that starts `occ` | `buildOccScript()` in `src/runtime/install-script.js` |
 
 The shell sends `run-occ` with an ID through `remote.html` to the PHP worker, which
