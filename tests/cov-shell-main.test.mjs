@@ -1203,18 +1203,14 @@ describe("occ console", () => {
     assert.equal(sentry.length, reports);
   });
 
-  it("reloads the current page after a change, with a GET and no hash", async () => {
+  it("reloads the page of the site after a change", async () => {
     const shell = await boot();
     shell.send({ kind: "ready", path: "/" });
-    shell.send({ kind: "navigate", path: "/apps/files?dir=/#x" });
     // A failed background request of the page does not prevent the reload.
     shell.send({ kind: "error", detail: "fetch failed" });
     const { id } = run(shell, "group:add g");
     shell.send({ kind: "occ-result", id, exitCode: 0, changed: true });
-    assert.deepEqual(shell.posted.at(-1).message, {
-      kind: "navigate-site",
-      path: "/apps/files?dir=/",
-    });
+    assert.deepEqual(shell.posted.at(-1).message, { kind: "reload-site" });
   });
 
   it("ends the running command when the runtime restarts or is reset", async () => {

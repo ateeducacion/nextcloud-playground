@@ -325,13 +325,11 @@ function navigateWithinRuntime(path) {
   void updateFrame();
 }
 
-// Load the page of the site again, with a GET. Without the hash: a URL that
-// only adds one would scroll instead of loading.
+// Load the page of the site again, with a GET. The remote host knows its
+// address: currentPath misses what the page changes without loading, such as
+// the folder that is open in Files.
 function reloadSitePage() {
-  return postToRemote({
-    kind: "navigate-site",
-    path: currentPath.split("#")[0],
-  });
+  return postToRemote({ kind: "reload-site" });
 }
 
 function setPhpInfoContent(html = "") {

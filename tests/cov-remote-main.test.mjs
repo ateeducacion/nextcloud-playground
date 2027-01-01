@@ -432,6 +432,14 @@ test("remote host answers shell commands from its own origin only", async () => 
   shellMessage(remote, { kind: "navigate-site" });
   assert.equal(remote.frame.src, `${ORIGIN}/app/playground/s1/php82/`);
 
+  // The page can change its own address without loading.
+  contentWindow.location.href = `${ORIGIN}/app/playground/s1/php82/apps/files?dir=/A#x`;
+  shellMessage(remote, { kind: "reload-site" });
+  assert.equal(
+    remote.frame.src,
+    `${ORIGIN}/app/playground/s1/php82/apps/files?dir=/A`,
+  );
+
   // refresh-site is gone: a reload could resubmit a page rendered from a POST.
   shellMessage(remote, { kind: "refresh-site" });
   assert.equal(contentWindow.location.reloaded, 0);

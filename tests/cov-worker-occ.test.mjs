@@ -109,16 +109,51 @@ it("answers once when the new list of commands fails", async () => {
   const first = start("app:enable activity");
   await resultOf(first);
   await until(() => failList, "command list");
-  // This one waits in the queue, and can still be cancelled.
+  // This one waits in the queue behind a page, and can still be cancelled.
+  let release;
+  handler = () =>
+    new Promise((resolve) => {
+      release = () => resolve(new Response("ok"));
+    });
+  const page = env.send({ url: "http://localhost/" });
   const second = start("group:add g");
   failList();
-  await tick();
+  await until(() => release, "page request");
+  const before = scripts.length;
   env.selfMessage({ kind: "cancel-occ", id: second });
   const answers = env.shell.filter(
     (m) => m.kind === "occ-result" && m.id === first,
   );
   assert.equal(answers.length, 1);
-  await resultOf(second);
+  assert.equal((await resultOf(second)).stderr, "Cancelled.");
+  release();
+  await env.response(page);
+  for (let i = 0; i < 20; i += 1) await tick();
+  assert.equal(scripts.length, before);
+  handler = async () => new Response("ok");
+});
+
+it("takes the next command at once after a cancelled one", async () => {
+  let release;
+  run = () =>
+    new Promise((resolve) => {
+      release = () => resolve({ text: "late", exitCode: 0 });
+    });
+  const first = start("status");
+  await until(() => release, "command start");
+  // The shell gives up when the runtime restarts.
+  env.selfMessage({ kind: "cancel-occ", id: first });
+  const second = start("user:list");
+  release();
+  run = succeed;
+  assert.equal((await resultOf(second)).stdout, "out");
+  const answers = env.shell.filter(
+    (m) => m.kind === "occ-result" && m.id === first,
+  );
+  assert.deepEqual(
+    answers.map((m) => m.stderr),
+    ["Cancelled."],
+  );
 });
 
 it("runs one command at a time, in the request queue", async () => {
@@ -172,9 +207,7 @@ it("starts a new runtime when a command crashes PHP", async () => {
   assert.equal((await env.fetch({ url: "http://localhost/" })).status, 200);
 });
 
-it("counts commands as signs of a healthy runtime", async () => {
-  // Only one page since the last restart, but ten commands.
-  for (let i = 0; i < 10; i += 1) await occ("status");
+it("starts a new runtime also when the first command crashes", async () => {
   const runtimes = env.createCalls.length;
   run = async () => {
     throw fatal();
@@ -195,6 +228,13 @@ it("keeps the queue usable when the new runtime does not start", async () => {
   });
   await occ("status");
   await env.waitShell("error", "Runtime recovery failed: Error: no memory");
+  // The progress of the boot locks the toolbar until "ready" or "error".
+  const reported = env.shell.length;
+  assert.match((await occ("status")).stderr, /no memory/);
+  const last = env.shell
+    .slice(reported)
+    .findLast((m) => ["progress", "error"].includes(m.kind));
+  assert.equal(last.kind, "error");
   env.setPhpFactory(createPhp);
   run = succeed;
   assert.equal((await occ("status")).exitCode, 0);

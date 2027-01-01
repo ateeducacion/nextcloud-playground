@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  adaptOccResult,
   parseCommandLine,
   parseOccCommandList,
   resolveOccCommand,
@@ -124,6 +125,25 @@ describe("resolveOccCommand", () => {
     }
   });
 
+  it("asks for --force in files:delete, which would do nothing", () => {
+    for (const line of [
+      "files:delete admin/files/a.txt",
+      "files:delete -v a-file",
+      "files:delete -- -f",
+    ]) {
+      const { result } = resolveOccCommand(line);
+      assert.match(result?.stderr ?? "", /Add --force/, line);
+    }
+    for (const line of [
+      "files:delete -f a.txt",
+      "files:delete a.txt --force",
+      "files:delete a.txt -vf",
+      "files:delete --help",
+    ]) {
+      assert.equal(resolveOccCommand(line).access, "write", line);
+    }
+  });
+
   it("counts user:profile as a change, because it can edit", () => {
     assert.equal(resolveOccCommand("user:profile ana").access, "write");
   });
@@ -132,6 +152,46 @@ describe("resolveOccCommand", () => {
     const { result } = resolveOccCommand('group:add "x');
     assert.equal(result.blocked, undefined);
     assert.match(result.stderr, /not closed/);
+  });
+});
+
+describe("adaptOccResult", () => {
+  const result = (stdout, exitCode = 0, stderr = "") => ({
+    stdout,
+    stderr,
+    exitCode,
+  });
+
+  it("leaves a normal result as it is", () => {
+    for (const [name, value] of [
+      ["files:get", result("ñ text")],
+      ["files:copy", result("")],
+      ["files:copy", result("file a not found", 1)],
+      ["group:add", result("", 1)],
+    ]) {
+      assert.equal(adaptOccResult(name, value), value);
+    }
+  });
+
+  it("says why files:copy and files:move ended in silence", () => {
+    for (const stdout of ["", "Warning: a is a file, but b is a folder\n"]) {
+      const { stderr } = adaptOccResult("files:move", result(stdout, 1));
+      assert.match(stderr, /already exists\. Add --force/);
+    }
+  });
+
+  it("cuts a long output and does not show files that are not text", () => {
+    const long = adaptOccResult("list", result("a".repeat(200_001), 0, "log"));
+    assert.equal(long.stdout.length, 200_000);
+    assert.match(long.stderr, /^log\nOnly the first 200000 of 200001/);
+    for (const stdout of ["PK\0", "\uFFFDPNG"]) {
+      const { stdout: shown, stderr } = adaptOccResult(
+        "files:get",
+        result(stdout),
+      );
+      assert.equal(shown, "");
+      assert.match(stderr, /not text/);
+    }
   });
 });
 

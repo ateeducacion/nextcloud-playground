@@ -40,6 +40,7 @@ export function initOccConsole({ postToRemote, reloadSite }) {
   // Newest first; -1 is the line being typed.
   const history = [];
   let historyIndex = -1;
+  let draft = "";
   let matches = [];
   let selected = 0;
 
@@ -274,13 +275,21 @@ export function initOccConsole({ postToRemote, reloadSite }) {
       if (open) {
         select((selected + step + matches.length) % matches.length);
       } else {
-        historyIndex = Math.max(
-          -1,
-          Math.min(history.length - 1, historyIndex - step),
-        );
-        els.input.value = history[historyIndex] ?? "";
+        showHistory(historyIndex - step);
       }
     }
+  }
+
+  // Without a command there, the line stays as it is.
+  function showHistory(index) {
+    if (index < -1 || index >= history.length) {
+      return;
+    }
+    if (historyIndex === -1) {
+      draft = els.input.value;
+    }
+    historyIndex = index;
+    els.input.value = history[index] ?? draft;
   }
 
   function suggest() {

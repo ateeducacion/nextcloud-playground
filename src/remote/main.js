@@ -231,6 +231,16 @@ function navigateFrame(scopeId, runtimeId, path) {
   }
 }
 
+function getFramePath(scopeId, runtimeId) {
+  try {
+    const href = frameEl.contentWindow?.location?.href;
+    return href ? extractUnscopedPath(href, scopeId, runtimeId) : activePath;
+  } catch {
+    // Another origin.
+    return activePath;
+  }
+}
+
 function bindFrameNavigation(scopeId, runtimeId) {
   frameEl.addEventListener("load", () => {
     let path = activePath;
@@ -268,6 +278,14 @@ function bindShellCommands(scopeId, runtimeId) {
     const message = event.data;
     if (message?.kind === "navigate-site") {
       navigateFrame(scopeId, runtimeId, message.path || "/");
+      return;
+    }
+
+    if (message?.kind === "reload-site") {
+      // Without the hash: a URL that only adds one would scroll instead of
+      // loading.
+      const [path] = getFramePath(scopeId, runtimeId).split("#");
+      navigateFrame(scopeId, runtimeId, path);
       return;
     }
 

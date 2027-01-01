@@ -25,7 +25,10 @@ OC_PASS='a password' occ user:add --password-from-env ana
 
 ## Limits
 
-- `occ` cannot ask questions here: a command that needs an answer fails.
+- `occ` cannot ask questions here. `files:delete` needs `--force`, and so do
+  `files:copy` and `files:move` to overwrite a file. `config:app:set` changes the
+  type of a value without asking, and other commands that need an answer fail.
+- The output is cut after 200,000 characters, and `files:get` only shows text.
 - A running command cannot be cancelled, and pages wait until it ends.
 - Some commands do not run, and say why. The rest of the commands that `occ`
   lists, those of extra apps among them, have not been checked and do not run
