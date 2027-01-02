@@ -496,7 +496,7 @@ describe("scripts/prepare-runtime.mjs and sync-browser-deps.mjs", () => {
 });
 
 describe("scripts/generate-screenshot.mjs", () => {
-  it("waits for the Files frame, then captures a 2x screenshot", () => {
+  it("waits for the Files frame, opens the side panel and captures a 2x screenshot", () => {
     const run = runScript("scripts/generate-screenshot.mjs", {
       stubs: FAKES.playwright,
       env: {
@@ -517,6 +517,7 @@ describe("scripts/generate-screenshot.mjs", () => {
         "waitForTimeout",
         "waitForTimeout",
         "waitForSelector",
+        "click",
         "waitForTimeout",
         "screenshot",
         "close",
@@ -524,9 +525,10 @@ describe("scripts/generate-screenshot.mjs", () => {
     );
     const byName = Object.fromEntries(run.calls.map((c) => [c.pw, c]));
     assert.deepEqual(byName.newPage.options, {
-      viewport: { width: 1280, height: 800 },
+      viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 2,
     });
+    assert.equal(byName.click.selector, "#panel-toggle-button");
     assert.equal(byName.goto.url, "http://pg.test/");
     assert.equal(byName.waitForFunction.result, true);
     assert.equal(

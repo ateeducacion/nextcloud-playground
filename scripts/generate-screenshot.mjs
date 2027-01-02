@@ -9,7 +9,7 @@ const BOOT_TIMEOUT = 240_000;
 
 const browser = await chromium.launch();
 const page = await browser.newPage({
-  viewport: { width: 1280, height: 800 },
+  viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
 });
 page.setDefaultTimeout(BOOT_TIMEOUT);
@@ -42,6 +42,8 @@ await nextcloudFrame.waitForSelector(
   "[data-cy-files-list-row], .files-list__table",
   { timeout: BOOT_TIMEOUT },
 );
+
+await page.click("#panel-toggle-button");
 
 // Give the file list a moment to settle (icons, thumbnails, layout).
 await page.waitForTimeout(3000);
