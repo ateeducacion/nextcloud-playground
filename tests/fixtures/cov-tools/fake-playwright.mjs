@@ -43,6 +43,9 @@ export const chromium = {
         waits += 1;
         record({ pw: "waitForTimeout", ms });
       },
+      async click(selector) {
+        record({ pw: "click", selector });
+      },
       async screenshot(options) {
         record({ pw: "screenshot", path: options.path });
       },

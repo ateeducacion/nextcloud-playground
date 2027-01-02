@@ -1,20 +1,21 @@
 # Nextcloud Playground
 
+[![Tests](https://github.com/ateeducacion/nextcloud-playground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ateeducacion/nextcloud-playground/actions/workflows/ci.yml?query=branch%3Amain)
 [![Coverage](https://codecov.io/gh/ateeducacion/nextcloud-playground/graph/badge.svg)](https://codecov.io/gh/ateeducacion/nextcloud-playground)
 
 > Run a full Nextcloud server in the browser — no server required.
+
+<p align="center">
+  <a href="https://ateeducacion.github.io/nextcloud-playground/" target="_blank" rel="noopener noreferrer">
+    <img src="assets/playground-preview-button.svg" alt="Try it in Playground" width="224">
+  </a>
+</p>
 
 [**Live demo**](https://ateeducacion.github.io/nextcloud-playground/) · [Documentation](docs/) · [Blueprints](docs/blueprint-json.md)
 
 <p align="center">
   <a href="https://ateeducacion.github.io/nextcloud-playground/">
-    <img src=".github/screenshot.png" alt="Nextcloud Playground" width="800">
-  </a>
-</p>
-
-<p align="center">
-  <a href="https://ateeducacion.github.io/nextcloud-playground/" target="_blank" rel="noopener noreferrer">
-    <img src="assets/playground-preview-button.svg" alt="Try it in Playground" width="224">
+    <img src=".github/screenshot.png" alt="Nextcloud Playground with the side panel open" width="800">
   </a>
 </p>
 
