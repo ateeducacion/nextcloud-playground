@@ -118,7 +118,9 @@ jobs:
 
       - name: Deploy to Cloudflare Pages (PR preview)
         id: cf_preview
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        # Runs triggered by Dependabot get no repository secrets, so there is no
+        # CLOUDFLARE_API_TOKEN to deploy the preview with.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           HEAD_REF: ${{ github.head_ref }}
@@ -133,7 +135,7 @@ jobs:
           { echo "deploy_url=$deploy_url"; echo "alias_url=$alias_url"; } >> "$GITHUB_OUTPUT"
 
       - name: Comment preview URL on PR
-        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
