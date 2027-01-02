@@ -21,6 +21,7 @@ nav:
   - Getting started: getting-started.md
   - Development: development.md
   - Mutation testing: mutation-testing.md
+  - occ console: console.md
   - Core bundle (tar.zst): streaming-tar-zst-core-bundle.md
   - blueprint.json: blueprint-json.md
   - Known issues: KNOWN-ISSUES.md

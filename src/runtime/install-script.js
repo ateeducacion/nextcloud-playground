@@ -41,17 +41,21 @@ export function buildOccInstallScript(config) {
 
 /** Build a generic occ invocation wrapper (code-mode, CLI semantics). */
 export function buildOccScript(argv, env = {}) {
-  const json = JSON.stringify(argv);
+  // As data: in a PHP string with double quotes, "$" in an argument would be
+  // read as a variable, and "{${...}}" as code.
+  const json = escapePhp(JSON.stringify(argv));
   const envLines = Object.entries(env)
     .map(([k, v]) => `putenv('${escapePhp(k)}=${escapePhp(v)}');`)
     .join("\n");
   return `<?php
 ${envLines}
-$_SERVER['argv'] = ${json};
+$_SERVER['argv'] = json_decode('${json}', true);
 $_SERVER['argc'] = ${argv.length};
 $argv = $_SERVER['argv'];
 $argc = $_SERVER['argc'];
 unset($_SERVER['REQUEST_URI']);
+// A constant of the PHP command line, which files:get writes to.
+defined('STDOUT') || define('STDOUT', fopen('php://output', 'w'));
 chdir('${NEXTCLOUD_ROOT}');
 require '${NEXTCLOUD_ROOT}/console.php';
 `;

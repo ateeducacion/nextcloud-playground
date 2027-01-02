@@ -79,6 +79,7 @@ export function makeLocation(href) {
 export function installDom({
   html = "",
   href = "http://localhost:8080/",
+  phone = false,
 } = {}) {
   const win = new Window({
     url: href,
@@ -111,6 +112,8 @@ export function installDom({
     history,
     sessionStorage: win.sessionStorage,
     localStorage: win.localStorage,
+    // Only the phone layout asks.
+    matchMedia: () => ({ matches: phone }),
   };
   defineGlobal("window", window);
   defineGlobal("document", win.document);

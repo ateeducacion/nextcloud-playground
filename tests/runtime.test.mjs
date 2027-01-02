@@ -55,6 +55,22 @@ describe("buildOccInstallScript", () => {
   });
 });
 
+describe("buildOccScript argv", () => {
+  it("passes the arguments as data that PHP does not interpret", () => {
+    // In a PHP string with double quotes, both would be evaluated.
+    const args = ["pa$HOME", "{${print(1)}}", "it's", "back\\slash", "ñ\n"];
+    const script = buildOccScript(["occ", ...args]);
+    // The only PHP escapes between single quotes are \\ and \'.
+    const [, literal] = script.match(
+      /\$_SERVER\['argv'\] = json_decode\('((?:[^'\\]|\\[\\'])*)', true\);/,
+    );
+    assert.deepEqual(JSON.parse(literal.replace(/\\([\\'])/g, "$1")), [
+      "occ",
+      ...args,
+    ]);
+  });
+});
+
 describe("buildOccScript env", () => {
   it("emits putenv lines for provided env vars", () => {
     const script = buildOccScript(["occ", "user:add"], { OC_PASS: "pw" });

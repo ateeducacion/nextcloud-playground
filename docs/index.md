@@ -31,6 +31,7 @@ page (`/index.php/login`) or, with autologin enabled, directly on the dashboard.
   ZIP bundle, the occ install, and how to add a Nextcloud version.
 - [Write a blueprint](blueprint-json.md) — the declarative JSON that provisions
   users, groups, apps, config, files and shares via `occ`.
+- [Run occ commands](console.md) — the console below the site.
 - [Know the limits](KNOWN-ISSUES.md) — features that are dead or degraded under
   WebAssembly.
 - [Read the feasibility spike](feasibility-spike.md) — the single most important

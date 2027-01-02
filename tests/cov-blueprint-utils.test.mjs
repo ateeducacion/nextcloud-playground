@@ -197,7 +197,11 @@ describe("generated PHP scripts", () => {
 
   it("builds the occ install argv from config with defaults", () => {
     const argvOf = (script) =>
-      JSON.parse(script.match(/\$_SERVER\['argv'\] = (\[.*\]);/)[1]);
+      JSON.parse(
+        script
+          .match(/\$_SERVER\['argv'\] = json_decode\('(.*)', true\);/)[1]
+          .replace(/\\([\\'])/g, "$1"),
+      );
     const argv = argvOf(buildOccInstallScript({}));
     assert.deepEqual(argv.slice(6, 14), [
       "--admin-user",
@@ -456,7 +460,9 @@ describe("generated occ wrapper escaping", () => {
     });
     assert.ok(script.includes("putenv('OC_PASS=a\\'b\\\\c');"));
     assert.ok(
-      script.includes('$_SERVER[\'argv\'] = ["occ","user:add","o\'neil"];'),
+      script.includes(
+        `$_SERVER['argv'] = json_decode('["occ","user:add","o\\'neil"]', true);`,
+      ),
     );
     assert.ok(script.includes("$_SERVER['argc'] = 3;"));
     assert.ok(script.includes("unset($_SERVER['REQUEST_URI']);"));
@@ -469,7 +475,7 @@ describe("generated script invariants", () => {
     const install = buildOccInstallScript({});
     assert.match(
       install,
-      /\$_SERVER\['argv'\] = \["occ","maintenance:install","--database","sqlite","--database-name","nextcloud","--admin-user","admin","--admin-pass","admin","--admin-email","admin@example\.com","--data-dir","\/www\/nextcloud\/data"\];/u,
+      /\$_SERVER\['argv'\] = json_decode\('\["occ","maintenance:install","--database","sqlite","--database-name","nextcloud","--admin-user","admin","--admin-pass","admin","--admin-email","admin@example\.com","--data-dir","\/www\/nextcloud\/data"\]', true\);/u,
     );
     const script = buildOccScript(["occ", "status"], { A: "1", B: "2" });
     assert.ok(script.includes("putenv('A=1');\nputenv('B=2');"));

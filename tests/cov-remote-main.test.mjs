@@ -432,18 +432,41 @@ test("remote host answers shell commands from its own origin only", async () => 
   shellMessage(remote, { kind: "navigate-site" });
   assert.equal(remote.frame.src, `${ORIGIN}/app/playground/s1/php82/`);
 
+  // The page can change its own address without loading.
+  contentWindow.location.href = `${ORIGIN}/app/playground/s1/php82/apps/files?dir=/A#x`;
+  shellMessage(remote, { kind: "reload-site" });
+  assert.equal(
+    remote.frame.src,
+    `${ORIGIN}/app/playground/s1/php82/apps/files?dir=/A`,
+  );
+
+  // The first page has not answered yet.
+  contentWindow.location.href = "about:blank";
+  shellMessage(remote, { kind: "navigate-site", path: "/apps/photos" });
+  shellMessage(remote, { kind: "reload-site" });
+  assert.equal(
+    contentWindow.location.href,
+    `${ORIGIN}/app/playground/s1/php82/apps/photos`,
+  );
+
   // refresh-site is gone: a reload could resubmit a page rendered from a POST.
   shellMessage(remote, { kind: "refresh-site" });
   assert.equal(contentWindow.location.reloaded, 0);
 
   shellMessage(remote, { kind: "capture-phpinfo" });
   shellMessage(remote, { kind: "flush-persistence" });
+  shellMessage(remote, { kind: "run-occ", id: "o1", command: "status", x: 1 });
+  shellMessage(remote, { kind: "cancel-occ", id: "o1" });
+  shellMessage(remote, { kind: "list-occ" });
   shellMessage(remote, { kind: "unknown" });
   shellMessage(remote, null);
-  assert.deepEqual(
-    worker.messages.slice(1).map((message) => message.kind),
-    ["capture-phpinfo", "flush-persistence"],
-  );
+  assert.deepEqual(worker.messages.slice(1), [
+    { kind: "capture-phpinfo" },
+    { kind: "flush-persistence" },
+    { kind: "run-occ", id: "o1", command: "status" },
+    { kind: "cancel-occ", id: "o1" },
+    { kind: "list-occ" },
+  ]);
 });
 
 test("remote host reports iframe loads as ready + navigation, unscoping the path", async () => {

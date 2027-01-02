@@ -64,8 +64,9 @@ async function boot({
   html = BODY,
   waitForFrame = true,
   routes = {},
+  phone = false,
 } = {}) {
-  const dom = installDom({ html, href });
+  const dom = installDom({ html, href, phone });
   for (const [key, value] of Object.entries(session)) {
     dom.window.sessionStorage.setItem(key, value);
   }
@@ -1169,5 +1170,86 @@ describe("boot variants", () => {
     } finally {
       config.landingPath = CONFIG.landingPath;
     }
+  });
+});
+
+describe("occ console", () => {
+  function run(shell, command) {
+    shell.$("#console-input").value = command;
+    shell.click("#console-run");
+    return shell.posted.at(-1).message;
+  }
+
+  it("sends a command and shows its answer without logging it", async () => {
+    const shell = await boot();
+    shell.send({ kind: "ready", path: "/" });
+    const reports = sentry.length;
+    const command = "OC_PASS=secret-1 user:add --password-from-env ana";
+    const message = run(shell, command);
+    assert.deepEqual(message, { kind: "run-occ", id: message.id, command });
+    const posts = shell.posted.length;
+    shell.send({
+      kind: "occ-result",
+      id: message.id,
+      stdout: "secret-2",
+      exitCode: 1,
+      changed: false,
+      durationMs: 140,
+    });
+    const output = shell.$("#console-output").textContent;
+    assert.match(output, /exit 1, 0\.1 s.*secret-2/s);
+    assert.equal(shell.posted.length, posts);
+    assert.doesNotMatch(shell.logs(), /secret-/);
+    assert.equal(sentry.length, reports);
+  });
+
+  it("reloads the page of the site after a change", async () => {
+    const shell = await boot();
+    shell.send({ kind: "ready", path: "/" });
+    // A failed background request of the page does not prevent the reload.
+    shell.send({ kind: "error", detail: "fetch failed" });
+    const { id } = run(shell, "group:add g");
+    shell.send({ kind: "occ-result", id, exitCode: 0, changed: true });
+    assert.deepEqual(shell.posted.at(-1).message, { kind: "reload-site" });
+  });
+
+  it("ends the running command when the runtime restarts or is reset", async () => {
+    const shell = await boot();
+    shell.send({ kind: "ready", path: "/" });
+    const { id } = run(shell, "status");
+    shell.send({ kind: "progress", title: "Restart", detail: "" });
+    assert.deepEqual(shell.posted.at(-1).message, { kind: "cancel-occ", id });
+    assert.equal(shell.$("#console-input").disabled, true);
+    shell.send({ kind: "ready", path: "/" });
+    assert.equal(shell.$("#console-input").disabled, false);
+    run(shell, "status");
+    shell.click("#reset-button");
+    assert.equal(shell.$("#console-input").disabled, true);
+    const output = shell.$("#console-output").textContent;
+    assert.equal(output.match(/Playground restarted/g).length, 2);
+  });
+
+  it("asks occ for its commands when the console opens", async () => {
+    const shell = await boot();
+    shell.send({ kind: "ready", path: "/" });
+    shell.click("#console-toggle-button");
+    assert.deepEqual(shell.posted.at(-1).message, { kind: "list-occ" });
+  });
+
+  it("makes room for the side panel on phones", async () => {
+    const shell = await boot({ phone: true });
+    const panel = shell.$("#side-panel").classList;
+    shell.click("#panel-toggle-button");
+    shell.click("#console-toggle-button");
+    // The console covers the open panel: the button brings the panel back.
+    shell.click("#panel-toggle-button");
+    assert.equal(shell.$("#console").hidden, true);
+    assert.equal(panel.contains("is-collapsed"), false);
+    shell.click("#panel-toggle-button");
+    assert.equal(panel.contains("is-collapsed"), true);
+    // The console covers a closed panel: the button opens the panel.
+    shell.click("#console-toggle-button");
+    shell.click("#panel-toggle-button");
+    assert.equal(panel.contains("is-collapsed"), false);
   });
 });

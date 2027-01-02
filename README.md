@@ -82,6 +82,11 @@ the sibling playgrounds.
 Multi-version: **Nextcloud 30 / 31 / 32 / 33 / 34 / 35** on PHP 8.3 (default 35). Versions are
 declared in [`src/shared/nextcloud-versions.js`](src/shared/nextcloud-versions.js).
 
+## Console
+
+The "Console" button (Ctrl + backtick) runs `occ` commands such as `user:list`
+against the open site. Some commands are blocked. See [the documentation](docs/console.md).
+
 ## Blueprints
 
 Blueprints are JSON files that provision an instance at boot, translated to

@@ -87,8 +87,10 @@ afterEach(() => {
 });
 
 function occArgv(script) {
-  const match = script.match(/\$_SERVER\['argv'\] = (\[.*\]);/);
-  return match ? JSON.parse(match[1]) : null;
+  const match = script.match(
+    /\$_SERVER\['argv'\] = json_decode\('(.*)', true\);/,
+  );
+  return match ? JSON.parse(match[1].replace(/\\([\\'])/g, "$1")) : null;
 }
 
 describe("executeBlueprintSteps edge cases", () => {

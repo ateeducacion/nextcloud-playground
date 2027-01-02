@@ -231,6 +231,19 @@ function navigateFrame(scopeId, runtimeId, path) {
   }
 }
 
+function getFramePath(scopeId, runtimeId) {
+  try {
+    const href = frameEl.contentWindow?.location?.href;
+    // Until the first page answers, the frame is still at about:blank.
+    return href?.startsWith("http")
+      ? extractUnscopedPath(href, scopeId, runtimeId)
+      : activePath;
+  } catch {
+    // Another origin.
+    return activePath;
+  }
+}
+
 function bindFrameNavigation(scopeId, runtimeId) {
   frameEl.addEventListener("load", () => {
     let path = activePath;
@@ -271,6 +284,14 @@ function bindShellCommands(scopeId, runtimeId) {
       return;
     }
 
+    if (message?.kind === "reload-site") {
+      // Without the hash: a URL that only adds one would scroll instead of
+      // loading.
+      const [path] = getFramePath(scopeId, runtimeId).split("#");
+      navigateFrame(scopeId, runtimeId, path);
+      return;
+    }
+
     if (message?.kind === "capture-phpinfo" && phpWorker) {
       phpWorker.postMessage({ kind: "capture-phpinfo" });
       return;
@@ -278,6 +299,22 @@ function bindShellCommands(scopeId, runtimeId) {
 
     if (message?.kind === "flush-persistence" && phpWorker) {
       phpWorker.postMessage({ kind: "flush-persistence" });
+      return;
+    }
+
+    if (message?.kind === "run-occ" && phpWorker) {
+      const { id, command } = message;
+      phpWorker.postMessage({ kind: "run-occ", id, command });
+      return;
+    }
+
+    if (message?.kind === "cancel-occ" && phpWorker) {
+      phpWorker.postMessage({ kind: "cancel-occ", id: message.id });
+      return;
+    }
+
+    if (message?.kind === "list-occ" && phpWorker) {
+      phpWorker.postMessage({ kind: "list-occ" });
       return;
     }
   });
